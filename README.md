@@ -104,7 +104,7 @@ backend/
   app/hardware/        驱动基类 + 注册表 + 热插拔 + 4 类模块驱动
   app/models/          15 张表的 ORM 定义
   ml/                  YOLO11n 推理服务与权重
-  tests/               147 个 pytest 用例
+  tests/               147 个测试函数（159 个用例），全部通过
 frontend/              Vue 3 单页（app.js / index.html / style.css）
 board/agent.py         板端采集脚本（仅标准库）
 simulator/collector.py 模拟采集端，可替代真实开发板演示
