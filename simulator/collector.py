@@ -114,9 +114,15 @@ def build_telemetry(tick: int, inject: str) -> dict:
     }
 
 
-def build_meta(device_id: str, plot_id: int, tele: dict, msg_id: str, fw: str) -> dict:
-    """槽位全量快照：软件侧靠它与上次快照比对来识别插拔。"""
-    return {
+def build_meta(
+    device_id: str, plot_id: int, tele: dict, msg_id: str, fw: str, loc: dict | None = None
+) -> dict:
+    """槽位全量快照：软件侧靠它与上次快照比对来识别插拔。
+
+    loc 是可选的位置字段（lat/lng/fix_at/accuracy，见 FR-041）。
+    没有 GPS 的模拟场景不传，服务端就当没报位置，与老固件行为一致。
+    """
+    meta = {
         "device_id": device_id,
         "plot_id": plot_id,
         "client_msg_id": msg_id,
@@ -157,6 +163,9 @@ def build_meta(device_id: str, plot_id: int, tele: dict, msg_id: str, fw: str) -
             },
         ],
     }
+    if loc:
+        meta.update(loc)
+    return meta
 
 
 def send(session: requests.Session, base: str, key: str, meta: dict, image: bytes | None) -> tuple[bool, str]:
@@ -192,6 +201,10 @@ def main() -> None:
     parser.add_argument("--inject", choices=["none", "anomaly"], default="none")
     parser.add_argument("--fail-first", type=int, default=0, help="前 N 次故意失败，验证断网补传")
     parser.add_argument("--rounds", type=int, default=0, help="上报次数，0 表示无限")
+    # 可选 GPS：给了经纬度就在 meta 里带上位置（FR-041）。不给则行为与老固件一致。
+    parser.add_argument("--lat", type=float, default=None, help="纬度（GCJ-02）")
+    parser.add_argument("--lng", type=float, default=None, help="经度（GCJ-02）")
+    parser.add_argument("--accuracy", type=float, default=8.0, help="定位精度（米）")
     args = parser.parse_args()
 
     base = args.base.rstrip("/")
@@ -199,7 +212,13 @@ def main() -> None:
     session = requests.Session()
     pending: list[tuple[dict, bytes | None]] = []
 
+    loc = None
+    if args.lat is not None and args.lng is not None:
+        loc = {"lat": args.lat, "lng": args.lng, "accuracy": args.accuracy}
+
     print(f"模拟采集端 -> {base}  设备={args.device_id} 周期={args.interval}s 源={args.source}")
+    if loc:
+        print(f"  携带位置：{loc['lat']:.5f}, {loc['lng']:.5f}（精度 {loc['accuracy']}m）")
     if args.inject == "anomaly":
         print("  已开启异常注入：每 5 次上报一个越界温度")
 
@@ -216,7 +235,7 @@ def main() -> None:
             image = make_synthetic_frame(tick=tick)
 
         tele = build_telemetry(tick, args.inject)
-        meta = build_meta(args.device_id, args.plot_id, tele, msg_id, "sim-1.0")
+        meta = build_meta(args.device_id, args.plot_id, tele, msg_id, "sim-1.0", loc)
 
         # 断网模拟：前 N 次只入队不发送
         if tick <= args.fail_first:

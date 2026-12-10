@@ -36,7 +36,11 @@ def report(
 
 @router.post("/heartbeat")
 def heartbeat(payload: HeartbeatIn, device: CurrentDevice, db: DbSession) -> dict:
-    """心跳。顺带下发采集周期配置，并接收板端运行指标（CPU 温度/负载/内存等）。"""
+    """心跳。顺带下发采集周期配置，并接收板端运行指标（CPU 温度/负载/内存等）。
+
+    可选携带位置（lat/lng/accuracy）：板端只有这一条通道，
+    位置随心跳上报是最省事的做法，服务端写库与上报通道共用同一套校验。
+    """
     return ok(
         ingest_service.handle_heartbeat(
             db,
@@ -44,5 +48,9 @@ def heartbeat(payload: HeartbeatIn, device: CurrentDevice, db: DbSession) -> dic
             payload.device_id,
             payload.fw_version,
             payload.system,
+            lat=payload.lat,
+            lng=payload.lng,
+            fix_at=payload.fix_at,
+            accuracy=payload.accuracy,
         )
     )

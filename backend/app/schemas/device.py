@@ -23,6 +23,14 @@ class ReportMeta(BaseModel):
     # telemetry 作为兼容旧固件的方式保留。
     slots: list[SlotSnapshot] | None = None
 
+    # 设备最新位置（FR-041）。全部可选：没装 GPS 的板子照旧上报，不受影响。
+    # 这里**不加 ge/le**：越界坐标要「丢弃位置、保留遥测」，
+    # 加 Pydantic 范围约束会返回 422 把整条上报打回去，正好违反需求。
+    lat: float | None = None
+    lng: float | None = None
+    fix_at: str | None = None
+    accuracy: float | None = None
+
     @field_validator("device_id", "client_msg_id")
     @classmethod
     def _not_blank(cls, v: str) -> str:
@@ -57,3 +65,10 @@ class HeartbeatIn(BaseModel):
     # 板端自报的运行指标。字段全部可选——采不到的不报，前端就不显示，
     # 不要求板子必须实现全部采集项。
     system: SystemInfo | None = None
+    # 位置也可随心跳上报：板端 agent 只有心跳一条通道，
+    # 若只支持 /device/report，没装摄像头的板子就永远报不出位置。
+    # 两条通道写同一组字段、同一套校验，不会互相覆盖出错。
+    lat: float | None = None
+    lng: float | None = None
+    fix_at: str | None = None
+    accuracy: float | None = None

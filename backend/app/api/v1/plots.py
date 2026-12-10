@@ -1,13 +1,17 @@
-"""地块查询：列表、详情聚合、时序、图片墙。"""
+"""地块查询：列表、详情聚合、时序、图片墙、区域边界维护。"""
+import json
+
 from fastapi import APIRouter, Query
 
 from app.api.deps import CurrentUser, DbSession, ensure_plot_access
 from app.core.errors import ok, raise_not_found, raise_param
 from app.core.timeutil import iso_valid, now_iso
+from app.models.audit import AuditLog
 from app.models.detection import DetectionResult
 from app.models.farm import Plot
 from app.models.reading import MediaFile, SensorReading
-from app.services import auth_service, stats_service
+from app.schemas.map import BoundaryIn
+from app.services import auth_service, map_service, stats_service
 
 router = APIRouter(prefix="/plots", tags=["plots"])
 
@@ -248,3 +252,47 @@ def list_media(
         )
 
     return ok({"items": items, "total": total, "page": page, "page_size": page_size})
+
+
+@router.put("/{plot_id}/boundary")
+def put_boundary(
+    plot_id: int, payload: BoundaryIn, user: CurrentUser, db: DbSession
+) -> dict:
+    """保存地块中心点与多边形边界（FR-040）。
+
+    权限顺序：先判地块归属（越权不泄露存在性），再判管理员身份。
+    反过来的话农户会先拿到"仅管理员可操作"，等于确认了地块存在。
+    """
+    plot = db.get(Plot, plot_id)
+    if plot is None:
+        raise_not_found("地块不存在")
+    ensure_plot_access(user, plot)
+    map_service.ensure_admin(user)
+
+    center = (payload.center.lat, payload.center.lng) if payload.center else None
+    points = [[p.lat, p.lng] for p in payload.boundary]
+    map_service.save_boundary(db, plot, points, center)
+
+    db.add(
+        AuditLog(
+            user_id=user.id,
+            action="plot.boundary.update",
+            target=f"plot:{plot.id}",
+            detail=json.dumps(
+                {"plot_code": plot.code, "vertex_count": len(points)}, ensure_ascii=False
+            ),
+            result="ok",
+            created_at=now_iso(),
+        )
+    )
+    db.commit()
+
+    return ok(
+        {
+            "plot_id": plot.id,
+            "geo_type": plot.geo_type,
+            "center": {"lat": plot.center_lat, "lng": plot.center_lng},
+            "vertex_count": len(points),
+            "geo_updated_at": plot.geo_updated_at,
+        }
+    )

@@ -125,7 +125,7 @@ def os_version():
     return f"{platform.system()} {platform.release()}"[:128]
 
 
-def collect(device_id):
+def collect(device_id, loc=None):
     payload = {
         "device_id": device_id,
         "fw_version": "agent-1.0",
@@ -142,6 +142,9 @@ def collect(device_id):
     # 全空的 system 没有意义，宁可不发
     if all(v is None for v in payload["system"].values()):
         payload.pop("system")
+    # 位置可选：板子没接 GPS 模块时不带这两个字段，服务端保留上次位置不变
+    if loc:
+        payload.update(loc)
     return payload
 
 
@@ -178,15 +181,26 @@ def main():
     parser.add_argument("--key", required=True, help="设备密钥 X-Device-Key")
     parser.add_argument("--interval", type=float, default=30.0)
     parser.add_argument("--once", action="store_true", help="只报一次，用于连通性测试")
+    # 可选位置：接了 GPS 模块（如 ATGM336H，串口输出 NMEA）时填实测经纬度。
+    # 没接就不传，服务端不会覆盖已有位置，也不会因为缺位置而拒绝心跳。
+    parser.add_argument("--lat", type=float, default=None, help="纬度（GCJ-02 或 WGS-84 近似）")
+    parser.add_argument("--lng", type=float, default=None, help="经度")
+    parser.add_argument("--accuracy", type=float, default=10.0, help="定位精度（米）")
     args = parser.parse_args()
 
     url = args.base.rstrip("/") + "/device/heartbeat"
+    loc = None
+    if args.lat is not None and args.lng is not None:
+        loc = {"lat": args.lat, "lng": args.lng, "accuracy": args.accuracy}
+
     print(f"[agent] {args.device_id} -> {url}  周期 {args.interval}s")
     print(f"[agent] 板型 {board_model()}  系统 {os_version()}")
+    if loc:
+        print(f"[agent] 携带位置 {loc['lat']:.5f}, {loc['lng']:.5f}")
 
     failures = 0
     while True:
-        payload = collect(args.device_id)
+        payload = collect(args.device_id, loc)
         ok, result = post(url, args.key, payload)
 
         if ok:

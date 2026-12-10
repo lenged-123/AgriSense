@@ -429,6 +429,97 @@
         </div>
       </section>
 
+      <!-- ---------- 区域监控地图 ---------- -->
+      <section v-else-if="page === 'map'">
+        <div class="panel map-panel">
+          <h3>
+            区域监控地图
+            <small>地块区域 + 设备点位 · 在线底图需公网，断网自动降级为平面示意图</small>
+          </h3>
+
+          <div class="map-toolbar">
+            <div class="map-chips">
+              <span class="chip on">地块 {{ geo.stats.plot_count }}</span>
+              <span class="chip on">设备 {{ geo.stats.device_total }}</span>
+              <span class="chip on">在线 {{ geo.stats.device_online }}</span>
+              <span class="chip on" v-if="geo.stats.alert_devices">告警设备 {{ geo.stats.alert_devices }}</span>
+              <span class="chip on map-mode">{{ geoModeCn }}</span>
+            </div>
+            <button class="btn-mini ghost" @click="reloadMap">重新加载地图</button>
+          </div>
+
+          <div class="map-notice" v-if="geo.mode === 'fallback'">{{ geo.reason }}</div>
+
+          <div class="map-layout">
+            <aside class="map-side">
+              <div class="map-filters">
+                <button class="btn-mini" :class="{ on: geo.filter === 'all' }" @click="setMapFilter('all')">全部</button>
+                <button class="btn-mini" :class="{ on: geo.filter === 'alert' }" @click="setMapFilter('alert')">告警</button>
+                <button class="btn-mini" :class="{ on: geo.filter === 'online' }" @click="setMapFilter('online')">在线</button>
+                <button class="btn-mini" :class="{ on: geo.filter === 'offline' }" @click="setMapFilter('offline')">离线</button>
+              </div>
+
+              <ul class="map-list">
+                <li v-for="p in filteredPlots" :key="'p' + p.id"
+                    :class="{ on: geo.focus === 'p' + p.id }" @click="focusPlot(p)">
+                  <span class="map-dot plot"></span>
+                  <span class="map-name">{{ p.name }}</span>
+                  <span class="map-meta">{{ p.code }} · {{ p.area_m2 ? p.area_m2 + ' m²' : '未填面积' }}</span>
+                </li>
+                <li v-for="d in filteredDevices" :key="'d' + d.id"
+                    class="map-dev" :class="[d.status, { on: geo.focus === 'd' + d.id }]"
+                    @click="focusDevice(d)">
+                  <span class="map-dot" :class="d.status"></span>
+                  <span class="map-name mono">{{ d.device_id }}</span>
+                  <span class="map-meta">
+                    {{ mapStatusCn(d.status) }}<template v-if="!d.located"> · 位置未知</template><template v-if="d.pending_alerts"> · {{ d.pending_alerts }} 告警</template><template v-if="d.off_boundary"> · 偏离</template>
+                  </span>
+                </li>
+                <li class="empty" v-if="!filteredPlots.length && !filteredDevices.length">没有符合条件的地块或设备</li>
+              </ul>
+            </aside>
+
+            <div class="map-canvas">
+              <div id="map-host" class="map-online" v-show="geo.mode === 'online'"></div>
+
+              <div class="map-fallback" v-if="geo.mode === 'fallback'">
+                <svg :viewBox="'0 0 ' + geo.svg.w + ' ' + geo.svg.h" preserveAspectRatio="xMidYMid meet">
+                  <polygon v-for="p in filteredPlots" :key="'fp' + p.id"
+                           :points="p.svgPoints" class="fb-plot"
+                           :class="{ on: geo.focus === 'p' + p.id }"
+                           @click="focusPlot(p)"></polygon>
+                  <text v-for="p in filteredPlots" :key="'ft' + p.id"
+                        :x="p.svgCenter.x" :y="p.svgCenter.y" class="fb-label">{{ p.name }}</text>
+                  <circle v-for="d in filteredDevices" :key="'fd' + d.id"
+                          :cx="d.svgPoint.x" :cy="d.svgPoint.y" r="8"
+                          class="fb-dev"
+                          :class="[d.status, { ghost: !d.located, on: geo.focus === 'd' + d.id }]"
+                          @click="focusDevice(d)"></circle>
+                </svg>
+                <div class="fb-note">平面示意图 · 等距投影，不表示真实比例</div>
+              </div>
+
+              <div class="map-loading" v-if="geo.mode === 'loading'">地图加载中…</div>
+
+              <div class="map-pop" v-if="geo.selected">
+                <div class="map-pop-head">
+                  <b>{{ geo.selected.title }}</b>
+                  <button class="btn-mini ghost" @click="closeMapPop">关闭</button>
+                </div>
+                <table class="tbl tiny-tbl">
+                  <tbody>
+                    <tr v-for="row in geo.selected.rows" :key="row[0]">
+                      <th>{{ row[0] }}</th>
+                      <td>{{ row[1] }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- ---------- 用户管理 ---------- -->
       <section v-else-if="page === 'users'">
         <div class="toolbar">

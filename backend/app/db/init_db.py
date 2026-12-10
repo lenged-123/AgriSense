@@ -19,6 +19,19 @@ logger = logging.getLogger(__name__)
 _ADDITIVE_COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("sensor_reading", "extra", "TEXT"),
     ("detection_result", "reviewed_label", "TEXT"),
+    # V1.1 区域监控地图（FR-039~FR-045）：地块地理信息
+    ("plot", "geo_type", "TEXT"),
+    ("plot", "center_lat", "REAL"),
+    ("plot", "center_lng", "REAL"),
+    ("plot", "boundary_json", "TEXT"),
+    ("plot", "geo_updated_at", "TEXT"),
+    ("plot", "geo_source", "TEXT"),
+    # V1.1 设备最新位置（只覆盖写，不保留轨迹）
+    ("device", "last_lat", "REAL"),
+    ("device", "last_lng", "REAL"),
+    ("device", "last_fix_at", "TEXT"),
+    ("device", "loc_source", "TEXT"),
+    ("device", "loc_accuracy", "REAL"),
 )
 
 

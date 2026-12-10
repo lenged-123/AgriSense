@@ -78,6 +78,7 @@ const app = createApp({
       { href: '#/guide', label: '功能导览', page: 'guide' },
       { href: '#/dashboard', label: '总览看板', page: 'dashboard' },
       { href: '#/devices', label: '设备与模块', page: 'devices' },
+      { href: '#/map', label: '区域地图', page: 'map' },
       { href: '#/alerts', label: '告警中心', page: 'alerts' },
       { href: '#/review', label: '识别复核', page: 'review' },
       { href: '#/modules', label: '模块类型', page: 'modules' },
@@ -169,6 +170,7 @@ const app = createApp({
         dashboard: '总览看板',
         plot: '地块详情',
         devices: '设备与模块',
+        map: '区域监控地图',
         alerts: '告警中心',
         review: '识别复核',
         modules: '模块类型注册表',
@@ -536,6 +538,316 @@ const app = createApp({
       }
     }
 
+    /* ---------- 区域监控地图（FR-039~FR-045） ---------- */
+
+    const geo = reactive({
+      mode: 'loading', // loading | online | fallback
+      reason: '',
+      config: { provider: 'tencent', key: '', degrade_ms: 5000 },
+      plots: [],
+      devices: [],
+      bounds: null,
+      stats: { plot_count: 0, device_total: 0, device_online: 0, alert_devices: 0 },
+      filter: 'all',
+      focus: '',
+      selected: null,
+      svg: { w: 820, h: 520 },
+    });
+
+    // 腾讯地图实例与图层句柄放在闭包里，不进响应式系统——
+    // 把 SDK 对象塞进 reactive 会被 Vue 递归代理，地图立刻卡死。
+    let tmap = null;
+    let tmapPolys = null;
+    let tmapMarkers = null;
+    let tmapLoading = false;
+
+    const MAP_PIN = {
+      online: '#2e5b3c',
+      alert: '#a1502b',
+      offline: '#8e8b81',
+      unknown: '#b3afa3',
+    };
+
+    function mapStatusCn(s) {
+      return { alert: '告警', online: '在线', offline: '离线', disabled: '停用' }[s] || s;
+    }
+
+    function matchMapFilter(d) {
+      if (geo.filter === 'all') return true;
+      if (geo.filter === 'alert') return d.status === 'alert';
+      if (geo.filter === 'online') return d.status === 'online';
+      return d.status === 'offline' || d.status === 'disabled';
+    }
+
+    const filteredDevices = computed(() => geo.devices.filter(matchMapFilter));
+
+    // 按状态筛选时，没有命中设备的地块收起来；否则地块全显示，
+    // 只筛设备。这样"筛选"不会把地图清空成一片空白。
+    const filteredPlots = computed(() => {
+      if (geo.filter === 'all') return geo.plots;
+      const ids = new Set(filteredDevices.value.map((d) => d.plot_id));
+      return geo.plots.filter((p) => ids.has(p.id));
+    });
+
+    const geoModeCn = computed(
+      () => ({ loading: '加载中', online: '在线地图', fallback: '平面示意图' }[geo.mode] || '')
+    );
+
+    /* 把经纬度等距投影到 SVG 画布。北在上、西在左，不做墨卡托——
+       示意图只要求相对位置对，不声称比例尺（SRS FR-045）。 */
+    function projectFallback() {
+      const b = geo.bounds;
+      const W = geo.svg.w;
+      const H = geo.svg.h;
+      const PAD = 54;
+      if (!b) {
+        geo.plots.forEach((p) => {
+          p.svgPoints = '';
+          p.svgCenter = { x: W / 2, y: H / 2 };
+        });
+        geo.devices.forEach((d) => {
+          d.svgPoint = { x: W / 2, y: H / 2 };
+        });
+        return;
+      }
+      const dLat = Math.max(b.max_lat - b.min_lat, 1e-6);
+      const dLng = Math.max(b.max_lng - b.min_lng, 1e-6);
+      const sx = (W - PAD * 2) / dLng;
+      const sy = (H - PAD * 2) / dLat;
+      const px = (lng) => PAD + (lng - b.min_lng) * sx;
+      const py = (lat) => H - PAD - (lat - b.min_lat) * sy;
+
+      geo.plots.forEach((p) => {
+        p.svgPoints = (p.boundary || [])
+          .map((pt) => `${px(pt[1]).toFixed(1)},${py(pt[0]).toFixed(1)}`)
+          .join(' ');
+        const c = p.center || (p.boundary && p.boundary[0] ? { lat: p.boundary[0][0], lng: p.boundary[0][1] } : null);
+        p.svgCenter = c ? { x: px(c.lng), y: py(c.lat) } : { x: W / 2, y: H / 2 };
+      });
+      geo.devices.forEach((d) => {
+        d.svgPoint = d.lat != null && d.lng != null ? { x: px(d.lng), y: py(d.lat) } : { x: W / 2, y: H / 2 };
+      });
+    }
+
+    function mapFallback(reason) {
+      geo.reason = reason;
+      geo.mode = 'fallback';
+      projectFallback();
+    }
+
+    /* 动态加载腾讯地图 GL SDK。Key 由 /map/overview 下发，前端源码里没有 Key
+       （SRS S-11：Key 不得硬编码）。 */
+    function loadTMapScript(key, timeoutMs) {
+      return new Promise((resolve, reject) => {
+        if (window.TMap) return resolve();
+        if (tmapLoading) return reject(new Error('SDK 正在加载'));
+        tmapLoading = true;
+        const timer = setTimeout(() => {
+          tmapLoading = false;
+          reject(new Error('SDK 加载超时'));
+        }, timeoutMs);
+        const s = document.createElement('script');
+        s.src = 'https://map.qq.com/api/gljs?v=1.exp&key=' + encodeURIComponent(key);
+        s.async = true;
+        s.onload = () => {
+          clearTimeout(timer);
+          tmapLoading = false;
+          window.TMap ? resolve() : reject(new Error('SDK 未就绪'));
+        };
+        s.onerror = () => {
+          clearTimeout(timer);
+          tmapLoading = false;
+          reject(new Error('SDK 加载失败'));
+        };
+        document.head.appendChild(s);
+      });
+    }
+
+    function pinDataUri(color, opacity) {
+      const svg =
+        `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="30" viewBox="0 0 24 30">` +
+        `<path d="M12 0C5.4 0 0 5.4 0 12c0 9 12 18 12 18s12-9 12-18C24 5.4 18.6 0 12 0z" ` +
+        `fill="${color}" fill-opacity="${opacity == null ? 1 : opacity}"/>` +
+        `<circle cx="12" cy="12" r="4.5" fill="#fffefb"/></svg>`;
+      return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    }
+
+    function renderTencentMap() {
+      const host = document.getElementById('map-host');
+      if (!host) throw new Error('地图容器不存在');
+      if (!window.TMap) throw new Error('SDK 不可用');
+
+      const b = geo.bounds || { min_lat: 28.68, min_lng: 115.85, max_lat: 28.69, max_lng: 115.86 };
+      const center = new TMap.LatLng((b.min_lat + b.max_lat) / 2, (b.min_lng + b.max_lng) / 2);
+
+      if (!tmap) {
+        tmap = new TMap.Map(host, { center, zoom: 16, pitch: 0, rotation: 0 });
+      } else {
+        tmap.setCenter(center);
+        tmap.setZoom(16);
+      }
+
+      // 重绘前先摘掉旧图层，否则重复加载会叠出多层点位
+      if (tmapPolys) {
+        tmapPolys.setMap(null);
+        tmapPolys = null;
+      }
+      if (tmapMarkers) {
+        tmapMarkers.setMap(null);
+        tmapMarkers = null;
+      }
+
+      const polys = geo.plots
+        .filter((p) => p.boundary && p.boundary.length >= 3)
+        .map((p) => ({
+          id: 'p' + p.id,
+          styleId: 'plot',
+          paths: p.boundary.map((pt) => new TMap.LatLng(pt[0], pt[1])),
+        }));
+      if (polys.length) {
+        tmapPolys = new TMap.MultiPolygon({
+          map: tmap,
+          styles: {
+            plot: new TMap.PolygonStyle({
+              color: 'rgba(46,91,60,0.16)',
+              showBorder: true,
+              borderColor: '#2e5b3c',
+              borderWidth: 2,
+            }),
+          },
+          geometries: polys,
+        });
+        tmapPolys.on('click', (evt) => {
+          const id = evt && evt.geometry ? evt.geometry.id : '';
+          const hit = geo.plots.find((p) => 'p' + p.id === id);
+          if (hit) focusPlot(hit);
+        });
+      }
+
+      const markers = geo.devices
+        .filter((d) => d.lat != null && d.lng != null)
+        .map((d) => ({
+          id: 'd' + d.id,
+          styleId: !d.located ? 'unknown' : d.status === 'alert' ? 'alert' : d.status === 'online' ? 'online' : 'offline',
+          position: new TMap.LatLng(d.lat, d.lng),
+        }));
+      if (markers.length) {
+        tmapMarkers = new TMap.MultiMarker({
+          map: tmap,
+          styles: {
+            online: new TMap.MarkerStyle({ width: 24, height: 30, src: pinDataUri(MAP_PIN.online) }),
+            alert: new TMap.MarkerStyle({ width: 24, height: 30, src: pinDataUri(MAP_PIN.alert) }),
+            offline: new TMap.MarkerStyle({ width: 24, height: 30, src: pinDataUri(MAP_PIN.offline) }),
+            unknown: new TMap.MarkerStyle({ width: 24, height: 30, src: pinDataUri(MAP_PIN.unknown, 0.55) }),
+          },
+          geometries: markers,
+        });
+        tmapMarkers.on('click', (evt) => {
+          const id = evt && evt.geometry ? evt.geometry.id : '';
+          const hit = geo.devices.find((d) => 'd' + d.id === id);
+          if (hit) focusDevice(hit);
+        });
+      }
+    }
+
+    async function setupMap() {
+      geo.mode = 'loading';
+      geo.reason = '';
+      if (!geo.config.key) {
+        mapFallback('未配置地图 Key（后端 MAP_KEY 为空），已使用本地平面示意图。配置后可显示在线底图。');
+        return;
+      }
+      if (navigator.onLine === false) {
+        mapFallback('当前无网络，已切换为平面示意图。恢复网络后点击「重新加载地图」。');
+        return;
+      }
+      try {
+        await loadTMapScript(geo.config.key, geo.config.degrade_ms || 5000);
+      } catch (e) {
+        mapFallback('在线地图加载失败（' + e.message + '），已切换为平面示意图。');
+        return;
+      }
+      // 必须先让容器可见再初始化：display:none 的容器宽高为 0，
+      // 地图 SDK 会渲染出一片空白，而且不报错（腾讯 GL 的经典坑）。
+      geo.mode = 'online';
+      await nextTick();
+      try {
+        renderTencentMap();
+      } catch (e) {
+        mapFallback('底图渲染失败（' + e.message + '），已切换为平面示意图。');
+      }
+    }
+
+    async function loadMap() {
+      const data = await api('/map/overview');
+      geo.config = data.config || geo.config;
+      geo.plots = (data.plots || []).map((p) => ({ ...p, svgPoints: '', svgCenter: { x: 0, y: 0 } }));
+      geo.devices = (data.devices || []).map((d) => ({ ...d, svgPoint: { x: 0, y: 0 } }));
+      geo.bounds = data.bounds || null;
+      geo.stats = data.stats || geo.stats;
+      geo.selected = null;
+      geo.focus = '';
+      projectFallback();
+      await setupMap();
+    }
+
+    async function reloadMap() {
+      try {
+        await loadMap();
+        showToast(geo.mode === 'online' ? '在线底图已加载' : '已切换为平面示意图');
+      } catch (e) {
+        showToast(e.message, 'error');
+      }
+    }
+
+    function setMapFilter(key) {
+      geo.filter = key;
+    }
+
+    function focusPlot(p) {
+      geo.focus = 'p' + p.id;
+      geo.selected = {
+        title: p.name + '（' + p.code + '）',
+        rows: [
+          ['作物', p.crop_name || '未登记'],
+          ['面积', p.area_m2 ? p.area_m2 + ' m²' : '未填'],
+          ['负责人', p.owner_name || '—'],
+          ['设备', geo.devices.filter((d) => d.plot_id === p.id).length + ' 台'],
+          ['待处理告警', geo.devices.filter((d) => d.plot_id === p.id).reduce((n, d) => n + (d.pending_alerts || 0), 0) + ' 条'],
+          ['边界', p.geo_type === 'polygon' ? (p.boundary || []).length + ' 个顶点' : '未圈定'],
+        ],
+      };
+      if (geo.mode === 'online' && tmap && p.center) {
+        tmap.setCenter(new TMap.LatLng(p.center.lat, p.center.lng));
+        tmap.setZoom(17);
+      }
+    }
+
+    function focusDevice(d) {
+      geo.focus = 'd' + d.id;
+      geo.selected = {
+        title: d.device_id,
+        rows: [
+          ['状态', mapStatusCn(d.status)],
+          ['所在地块', (geo.plots.find((p) => p.id === d.plot_id) || {}).name || '—'],
+          ['待处理告警', (d.pending_alerts || 0) + ' 条'],
+          ['位置来源', { gps: 'GPS 上报', manual: '管理员标注', none: '未上报' }[d.loc_source] || '—'],
+          ['定位精度', d.loc_accuracy ? d.loc_accuracy + ' m' : '—'],
+          ['最近心跳', shortTime(d.last_seen_at) || '—'],
+          ['边界', d.off_boundary ? '落在绑定地块之外（偏离）' : d.located ? '在地块内' : '位置未知'],
+        ],
+      };
+      if (geo.mode === 'online' && tmap && d.lat != null && d.lng != null) {
+        tmap.setCenter(new TMap.LatLng(d.lat, d.lng));
+        tmap.setZoom(18);
+      }
+    }
+
+    function closeMapPop() {
+      geo.selected = null;
+      geo.focus = '';
+    }
+
     async function loadAlerts() {
       const qs = new URLSearchParams({ page: 1, page_size: 50 });
       if (alertFilter.value) qs.set('status', alertFilter.value);
@@ -685,6 +997,7 @@ const app = createApp({
           await loadDevices();
           startPolling();
         }
+        else if (page.value === 'map') await loadMap();
         else if (page.value === 'alerts') await loadAlerts();
         else if (page.value === 'modules') await loadModuleTypes();
         else if (page.value === 'review') await loadReview();
@@ -843,6 +1156,12 @@ const app = createApp({
 
       window.addEventListener('scroll', handleScroll, { passive: true });
       window.addEventListener('mousemove', handlePointerMove, { passive: true });
+      // 断网立刻降级：等 SDK 超时太慢，offline 事件是免费的信号（SRS A-10）
+      window.addEventListener('offline', () => {
+        if (geo.mode === 'online') {
+          mapFallback('网络已断开，已切换为平面示意图。恢复网络后点击「重新加载地图」。');
+        }
+      });
       handleScroll();
     });
 
@@ -853,6 +1172,9 @@ const app = createApp({
       slots, slotEvents, alerts, alertFilter, alertFilters, moduleTypes, guides,
       reviewList, reviewDraft, submitReview,
       users, allPlots, userKeyword, showCreateUser, creating, createError, createOk, newUser,
+      // 区域监控地图
+      geo, filteredPlots, filteredDevices, geoModeCn, mapStatusCn,
+      loadMap, reloadMap, setMapFilter, focusPlot, focusDevice, closeMapPop,
       // 图表
       W, H, metricOptions, chartMetric, currentMetric, metricColor,
       gridLines, polyline, px, py, switchMetric,

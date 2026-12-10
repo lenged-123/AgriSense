@@ -1,16 +1,20 @@
-"""硬件模块化接口：设备、槽位、插拔事件、模块类型注册表。"""
+"""硬件模块化接口：设备、槽位、插拔事件、模块类型注册表、设备位置修正。"""
+import json
+
 from fastapi import APIRouter, Query
 from sqlalchemy import func
 
 from app.api.deps import CurrentUser, DbSession, ensure_plot_access
 from app.core.errors import ok, raise_not_found
-from app.core.timeutil import now, parse_iso
+from app.core.timeutil import now, now_iso, parse_iso
 from app.hardware import registry
 from app.models.alert import AlertEvent
+from app.models.audit import AuditLog
 from app.models.device import Device
 from app.models.farm import Plot
 from app.models.hardware import DeviceSlot, SlotEvent
-from app.services import auth_service
+from app.schemas.map import DeviceLocationIn
+from app.services import auth_service, map_service
 
 router = APIRouter(tags=["hardware"])
 
@@ -270,3 +274,44 @@ def list_module_types() -> dict:
     前端据此知道"系统支持哪些模块、每个模块能测什么"。
     """
     return ok({"items": registry.snapshot_schema(), "total": len(registry.all_types())})
+
+
+@router.patch("/devices/{device_id}/location")
+def patch_device_location(
+    device_id: str, payload: DeviceLocationIn, user: CurrentUser, db: DbSession
+) -> dict:
+    """管理员手工修正设备位置（FR-041 的 manual 来源）。
+
+    与 GPS 写同一组字段，只改 loc_source。存在的意义：室内、棚下、
+    或 GPS 模块损坏时，地图上不能没有这台设备。
+    """
+    dev = _device_or_404(db, user, device_id)
+    map_service.ensure_admin(user)
+
+    map_service.set_manual_location(
+        db, dev, payload.lat, payload.lng, payload.accuracy
+    )
+    db.add(
+        AuditLog(
+            user_id=user.id,
+            action="device.location.update",
+            target=f"device:{dev.device_id}",
+            detail=json.dumps(
+                {"lat": dev.last_lat, "lng": dev.last_lng}, ensure_ascii=False
+            ),
+            result="ok",
+            created_at=now_iso(),
+        )
+    )
+    db.commit()
+
+    return ok(
+        {
+            "device_id": dev.device_id,
+            "lat": dev.last_lat,
+            "lng": dev.last_lng,
+            "loc_source": dev.loc_source,
+            "loc_accuracy": dev.loc_accuracy,
+            "last_fix_at": dev.last_fix_at,
+        }
+    )

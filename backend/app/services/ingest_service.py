@@ -26,6 +26,7 @@ from app.models.device import Device
 from app.models.health import DeviceHealth
 from app.models.reading import MediaFile, SensorReading
 from app.schemas.device import ReportMeta
+from app.services import map_service
 
 logger = logging.getLogger(__name__)
 
@@ -240,6 +241,11 @@ def handle_report(db: Session, device: Device, meta_raw: str, image: UploadFile 
         device.last_seen_at = now_iso()
         if device.status == "offline":
             device.status = "online"
+        # 位置与遥测同批写入：位置非法只丢弃位置，不影响上面已入库的数据
+        # （SRS FR-041 异常处理）。放在 commit 之前，避免多一次事务。
+        map_service.apply_device_location(
+            db, device, meta.lat, meta.lng, meta.fix_at, meta.accuracy
+        )
         db.commit()
 
         return {
@@ -272,6 +278,10 @@ def handle_heartbeat(
     reported_device_id: str,
     fw_version: str | None,
     system=None,
+    lat: float | None = None,
+    lng: float | None = None,
+    fix_at: str | None = None,
+    accuracy: float | None = None,
 ) -> dict:
     if reported_device_id != device.device_id:
         raise AppError(ErrorCode.DEVICE_KEY_INVALID, "device_id 与密钥不匹配", 401)
@@ -281,6 +291,9 @@ def handle_heartbeat(
         device.status = "online"
     if fw_version:
         device.fw_version = fw_version
+
+    # 位置随心跳一起写：没装摄像头的板子也能在地图上落点（FR-041）
+    map_service.apply_device_location(db, device, lat, lng, fix_at, accuracy)
 
     _upsert_health(db, device, system)
 

@@ -66,6 +66,37 @@ PLOTS = [
     ("P-B02", "西区二号田", 640.0, 0, "farmer02", "西区闲置中"),
 ]
 
+# ---- 地图演示坐标（FR-039~FR-045）----
+# 全部为**虚构示范地块**，取在南昌市郊外的普通农区，不指向任何真实农户地块
+# （SRS 6.2 与 R-07 的硬要求）。演示时看得到形状、认不出是哪块真田。
+PLOT_CENTERS = {
+    "P-A01": (28.68210, 115.85630),
+    "P-A02": (28.68210, 115.86010),
+    "P-B01": (28.67790, 115.85580),
+    "P-B02": (28.67790, 115.85990),
+}
+
+# 设备相对地块中心的偏移（度），模拟 GPS 定位落在田内不同角落
+DEVICE_OFFSETS = {
+    "DEV-001": (0.00012, -0.00010),
+    "DEV-002": (-0.00009, 0.00011),
+    "DEV-003": (0.00010, 0.00009),
+    "DEV-004": (-0.00012, -0.00008),
+}
+
+
+def rect_boundary(lat: float, lng: float, area_m2: float) -> list[list[float]]:
+    """按地块面积折成近似正方形边界，顺时针 4 个顶点。"""
+    side = max(20.0, math.sqrt(max(area_m2, 1.0)))
+    dlat = side / 2 / 111320.0
+    dlng = side / 2 / (111320.0 * math.cos(math.radians(lat)))
+    return [
+        [round(lat + dlat, 7), round(lng - dlng, 7)],  # 西北
+        [round(lat + dlat, 7), round(lng + dlng, 7)],  # 东北
+        [round(lat - dlat, 7), round(lng + dlng, 7)],  # 东南
+        [round(lat - dlat, 7), round(lng - dlng, 7)],  # 西南
+    ]
+
 DEVICES = [
     ("DEV-001", "P-A01", "online", 60),
     ("DEV-002", "P-A02", "online", 60),
@@ -192,6 +223,8 @@ def build(reset: bool) -> None:
 
         plots: dict[str, Plot] = {}
         for code, name, area, crop_idx, owner, desc in PLOTS:
+            clat, clng = PLOT_CENTERS[code]
+            boundary = rect_boundary(clat, clng, area)
             p = Plot(
                 code=code,
                 name=name,
@@ -200,6 +233,12 @@ def build(reset: bool) -> None:
                 owner_user_id=users[owner].id,
                 location_desc=desc,
                 status="idle" if code == "P-B02" else "active",
+                geo_type="polygon",
+                center_lat=clat,
+                center_lng=clng,
+                boundary_json=json.dumps(boundary, ensure_ascii=False),
+                geo_updated_at=now_iso(),
+                geo_source="manual",
                 created_at=now_iso(),
             )
             db.add(p)
@@ -210,6 +249,10 @@ def build(reset: bool) -> None:
         plain_keys: dict[str, str] = {}
         for device_id, plot_code, status, interval in DEVICES:
             plain = f"key-{device_id.lower()}-{random.randint(100000, 999999)}"
+            clat, clng = PLOT_CENTERS[plot_code]
+            dlat, dlng = DEVICE_OFFSETS.get(device_id, (0.0, 0.0))
+            # 离线设备不给位置，用于演示"位置未知落在地块中心"的兜底样式
+            has_loc = status != "offline"
             d = Device(
                 device_id=device_id,
                 plot_id=plots[plot_code].id,
@@ -218,6 +261,11 @@ def build(reset: bool) -> None:
                 status=status,
                 fw_version="sim-1.0",
                 last_seen_at=now_iso() if status == "online" else None,
+                last_lat=round(clat + dlat, 7) if has_loc else None,
+                last_lng=round(clng + dlng, 7) if has_loc else None,
+                last_fix_at=now_iso() if has_loc else None,
+                loc_source="gps" if has_loc else "none",
+                loc_accuracy=8.0 if has_loc else None,
                 created_at=now_iso(),
             )
             db.add(d)

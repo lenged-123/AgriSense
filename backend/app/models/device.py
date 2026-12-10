@@ -1,11 +1,12 @@
 """设备实体。"""
-from sqlalchemy import CheckConstraint, ForeignKey, Integer, Text
+from sqlalchemy import CheckConstraint, Float, ForeignKey, Integer, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.timeutil import now_iso
 from app.db.base import Base
 
 DEVICE_STATUS = ("online", "offline", "disabled")
+LOC_SOURCES = ("gps", "manual", "none")
 
 
 class Device(Base):
@@ -26,6 +27,14 @@ class Device(Base):
     status: Mapped[str] = mapped_column(Text, nullable=False, default="offline")
     last_seen_at: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[str] = mapped_column(Text, nullable=False, default=now_iso)
+
+    # ---- 最新位置（区域监控地图，FR-041）----
+    # 只覆盖写最新值，不保留轨迹：轨迹属位置数据最小化红线之外（SRS R-01/R-07）。
+    last_lat: Mapped[float | None] = mapped_column(Float)
+    last_lng: Mapped[float | None] = mapped_column(Float)
+    last_fix_at: Mapped[str | None] = mapped_column(Text)
+    loc_source: Mapped[str | None] = mapped_column(Text, default="none")
+    loc_accuracy: Mapped[float | None] = mapped_column(Float)
 
     @property
     def accepting_data(self) -> bool:

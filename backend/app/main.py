@@ -18,6 +18,7 @@ from app.api.v1 import (
     detections,
     device,
     hardware,
+    map as map_api,
     media,
     plots,
     system,
@@ -134,6 +135,7 @@ app.include_router(detections.router, prefix="/api/v1")
 app.include_router(media.router, prefix="/api/v1")
 app.include_router(alerts.router, prefix="/api/v1")
 app.include_router(hardware.router, prefix="/api/v1")
+app.include_router(map_api.router, prefix="/api/v1")
 app.include_router(users.router, prefix="/api/v1")
 
 # ---------- 前端托管 ----------
