@@ -1,0 +1,894 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgriSense · 区域本地地图（设计预览）</title>
+<style>
+  :root {
+    --paper: #f6f4ef;
+    --surface: #fffefb;
+    --surface-2: #f0ede5;
+    --ink: #1b1b18;
+    --ink-2: #56554e;
+    --ink-3: #8e8b81;
+    --ink-4: #b3afa3;
+    --rule: #e0dcd1;
+    --rule-strong: #c9c4b6;
+    --green: #2e5b3c;
+    --green-mid: #6b8f76;
+    --green-pale: #e8efe9;
+    --clay: #a1502b;
+    --clay-pale: #f6e8e0;
+    --serif: Georgia, "Songti SC", "SimSun", "Source Han Serif SC", serif;
+    --sans: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    --mono: "Cascadia Mono", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 32px 24px 56px;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; }
+
+  header.head { border-bottom: 1px solid var(--rule-strong); padding-bottom: 18px; margin-bottom: 22px; }
+  .kicker { font-size: 11.5px; letter-spacing: .16em; color: var(--ink-3); text-transform: uppercase; margin: 0 0 8px; }
+  h1 { font-family: var(--serif); font-size: 27px; font-weight: 400; margin: 0 0 8px; letter-spacing: .01em; }
+  .lede { margin: 0; font-size: 13.5px; line-height: 1.75; color: var(--ink-2); max-width: 62em; }
+  .lede b { color: var(--ink); font-weight: 600; }
+
+  .toolbar {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    margin: 20px 0 12px;
+  }
+  .toolbar .spacer { flex: 1 1 auto; }
+  button {
+    font-family: var(--sans); font-size: 12px; color: var(--ink-2);
+    background: var(--surface); border: 1px solid var(--rule-strong);
+    padding: 5px 12px; border-radius: 2px; cursor: pointer;
+    transition: background .14s ease, color .14s ease, border-color .14s ease;
+  }
+  button:hover { background: var(--green); border-color: var(--green); color: #f8f6f0; }
+  button.on { background: var(--green); border-color: var(--green); color: #f8f6f0; }
+  .stat { font-size: 12px; color: var(--ink-3); }
+  .stat b { color: var(--ink-2); font-weight: 600; }
+
+  .layout { display: grid; grid-template-columns: 268px 1fr; gap: 14px; align-items: start; }
+
+  .side { border: 1px solid var(--rule); background: var(--surface); }
+  .side h2 {
+    font-size: 11.5px; letter-spacing: .12em; text-transform: uppercase;
+    color: var(--ink-3); font-weight: 500; margin: 0;
+    padding: 10px 12px 8px; border-bottom: 1px solid var(--rule);
+  }
+  ul.list { list-style: none; margin: 0; padding: 6px; max-height: 520px; overflow-y: auto; }
+  ul.list li {
+    display: grid; grid-template-columns: 12px 1fr; grid-template-areas: "dot name" "dot meta";
+    gap: 0 8px; padding: 8px 9px; cursor: pointer;
+    border-left: 2px solid transparent; border-radius: 2px;
+  }
+  ul.list li:hover { background: var(--surface-2); }
+  ul.list li.on { background: var(--green-pale); border-left-color: var(--green); }
+  .dot { grid-area: dot; width: 9px; height: 9px; margin-top: 5px; border-radius: 50%; background: var(--ink-3); }
+  .dot.plot { background: var(--green); border-radius: 1px; }
+  .dot.online { background: var(--green); }
+  .dot.alert { background: var(--clay); }
+  .dot.offline { background: var(--ink-4); }
+  .name { grid-area: name; font-size: 13px; line-height: 1.5; }
+  .meta { grid-area: meta; font-size: 11.5px; color: var(--ink-3); line-height: 1.5; }
+  .mono { font-family: var(--mono); font-size: 12px; }
+
+  .canvas {
+    position: relative; border: 1px solid var(--rule); background: var(--surface);
+    height: 520px; overflow: hidden;
+  }
+  #local-map-host { width: 100%; height: 100%; cursor: grab; }
+  #local-map-host.is-dragging { cursor: grabbing; }
+  #local-map-host .lm-plot { cursor: pointer; }
+  #local-map-host .lm-dev { cursor: pointer; }
+  #local-map-host .lm-dev:hover .lm-halo { fill-opacity: .34; }
+  #local-map-host .lm-label { font-family: var(--sans); font-size: 12px; fill: var(--ink-2); text-anchor: middle; pointer-events: none; }
+  #local-map-host .lm-label.is-focus { fill: var(--ink); font-weight: 600; }
+  #local-map-host .lm-label-sub { font-size: 10.5px; fill: var(--ink-3); }
+  #local-map-host .lm-dev-label { font-family: var(--mono); font-size: 10.5px; fill: var(--ink-3); pointer-events: none; }
+
+  .hint {
+    position: absolute; left: 12px; top: 10px;
+    font-size: 11.5px; color: var(--ink-3);
+    background: rgba(255,254,251,.86); border: 1px solid var(--rule);
+    padding: 3px 8px;
+  }
+
+  .notes { margin-top: 26px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  .card { border: 1px solid var(--rule); background: var(--surface); padding: 14px 16px 16px; }
+  .card h3 { font-family: var(--serif); font-size: 14px; font-weight: 400; margin: 0 0 8px; color: var(--ink); }
+  .card p { margin: 0; font-size: 12.5px; line-height: 1.8; color: var(--ink-2); }
+  .card code { font-family: var(--mono); font-size: 11.5px; background: var(--surface-2); padding: 1px 4px; }
+
+  @media (max-width: 980px) {
+    .layout { grid-template-columns: 1fr; }
+    .side { order: 2; }
+    ul.list { max-height: 220px; }
+    .canvas { height: 420px; }
+    .notes { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="head">
+    <p class="kicker">AgriSense · 模块九 · 区域监控地图</p>
+    <h1>区域本地地图（零网络依赖）</h1>
+    <p class="lede">
+      这是 <b>不调用任何在线底图</b> 的那一版：地块边界与设备点位由服务端坐标投影到本地 SVG 画布上，
+      不需要地图 Key、不需要公网、也不需要后端在跑（本页是自包含的静态预览）。
+      它同时承担两个角色 —— 单机离线部署时的默认视图，以及在线底图不可用时 5 秒内的降级视图（SRS FR-045）。
+      <b>滚轮缩放、按住拖动平移、双击复位</b>，点地块或点位看联动。
+    </p>
+  </header>
+
+  <div class="toolbar">
+    <button id="btn-zoom-in">放大</button>
+    <button id="btn-zoom-out">缩小</button>
+    <button id="btn-reset">复位视野</button>
+    <span class="spacer"></span>
+    <button id="btn-filter-all" class="on">全部</button>
+    <button id="btn-filter-alert">只看告警</button>
+    <button id="btn-filter-offline">只看离线</button>
+    <span class="stat" id="stat"></span>
+  </div>
+
+  <div class="layout">
+    <aside class="side">
+      <h2>地块与设备</h2>
+      <ul class="list" id="side-list"></ul>
+    </aside>
+    <div class="canvas">
+      <div id="local-map-host"></div>
+      <div class="hint" id="hint">滚轮缩放 · 拖动平移 · 双击复位</div>
+    </div>
+  </div>
+
+  <div class="notes">
+    <div class="card">
+      <h3>为什么是重绘式渲染</h3>
+      <p>
+        缩放不用 CSS <code>transform</code>，而是每次交互按当前比例重算屏幕坐标。
+        地块数量在几十的量级，重算几十个点的代价远低于「文字被一起拉大」的可读性问题——
+        放大到 8 px/m 时地块名称仍然是 12px，不会被拉成马赛克。
+      </p>
+    </div>
+    <div class="card">
+      <h3>比例尺是真的</h3>
+      <p>
+        以数据外包矩形中心为原点做局部等距投影（1 度纬度 ≈ 111320 m，经度按 <code>cos(lat)</code> 收缩），
+        比例尺读数由当前 <code>px/m</code> 反推，所以放大后会从 20 m 变成 10 m 而不是随便写个数。
+        背景网格跟着缩放换档，避免放大后网格过密。
+      </p>
+    </div>
+    <div class="card">
+      <h3>状态语义只有三层</h3>
+      <p>
+        告警（赭）优先于在线（墨绿）优先于离线 / 位置未知（灰）。
+        没有 GPS 的设备落在所属地块中心，用虚线描边标「位置未知」；
+        坐标落在绑定地块之外时加一个 <b>!</b> 角标，只提示不阻断——那通常是 GPS 漂移，不是设备被偷了。
+      </p>
+    </div>
+  </div>
+</div>
+
+<script>
+/* AgriSense 区域本地地图（V1.1 / 模块九 FR-039~FR-045）
+   ============================================================
+   零依赖的本地矢量地图：不请求任何网络资源，不需要地图 Key，
+   也不需要后端起服务就能渲染。用途有两个：
+
+   1. 在线底图不可用时的降级视图（SRS FR-045）；
+   2. 单机离线部署场景下的默认视图——课程演示现场断网也能看。
+
+   实现取舍：**重绘式** 而不是 CSS transform 缩放。
+   地块与设备数量在几十的量级，每次交互重算几十个点的屏幕坐标，
+   代价远低于「文字跟随缩放变形」带来的可读性问题。
+   滚动缩放时文字始终是 12px，不会被拉成马赛克。
+
+   API:
+     AgriLocalMap.renderToString(data, view) -> svg 字符串（纯函数，可单测）
+     AgriLocalMap.mount(host, data, opts)   -> { setData, setFocus, reset, ... }
+     AgriLocalMap.computeFit(data, w, h, pad) -> { scale, ... }
+*/
+(function (root) {
+  'use strict';
+
+  var DEG = Math.PI / 180;
+  var METERS_PER_DEG_LAT = 111320;
+
+  var C = {
+    paper: '#f6f4ef',
+    paper2: '#efecE4',
+    grid: '#e3dfd3',
+    gridStrong: '#d5d0c1',
+    ink: '#1b1b18',
+    ink2: '#56554e',
+    ink3: '#8e8b81',
+    ink4: '#b3afa3',
+    green: '#2e5b3c',
+    greenLine: '#4a7a58',
+    greenFill: 'rgba(46,91,60,0.12)',
+    greenFillOn: 'rgba(46,91,60,0.24)',
+    clay: '#a1502b',
+    surface: '#fffefb'
+  };
+
+  /* ---------------- 基础工具 ---------------- */
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  function num(v) {
+    return typeof v === 'number' && isFinite(v) ? v : null;
+  }
+
+  function clamp(v, lo, hi) {
+    return v < lo ? lo : v > hi ? hi : v;
+  }
+
+  function fmtArea(m2) {
+    if (!m2) return '';
+    return m2 >= 10000 ? (m2 / 10000).toFixed(2) + ' 公顷' : Math.round(m2) + ' m²';
+  }
+
+  /* ---------------- 投影 ---------------- */
+
+  /* 以数据外包矩形的中心为原点，做局部等距投影（米）。
+     在几十公里的尺度上，与墨卡托的差异远小于一个像素，
+     但换来的是「不用带 proj4」——交付包里少一个依赖就少一个失败点。 */
+  function makeOrigin(data) {
+    var lats = [];
+    var lngs = [];
+    (data.plots || []).forEach(function (p) {
+      (p.boundary || []).forEach(function (pt) {
+        if (num(pt[0]) != null && num(pt[1]) != null) {
+          lats.push(pt[0]);
+          lngs.push(pt[1]);
+        }
+      });
+      if (p.center && num(p.center.lat) != null && num(p.center.lng) != null) {
+        lats.push(p.center.lat);
+        lngs.push(p.center.lng);
+      }
+    });
+    (data.devices || []).forEach(function (d) {
+      if (num(d.lat) != null && num(d.lng) != null) {
+        lats.push(d.lat);
+        lngs.push(d.lng);
+      }
+    });
+    if (!lats.length) return null;
+    return {
+      lat0: (Math.min.apply(null, lats) + Math.max.apply(null, lats)) / 2,
+      lng0: (Math.min.apply(null, lngs) + Math.max.apply(null, lngs)) / 2
+    };
+  }
+
+  function project(lat, lng, origin) {
+    var cos = Math.cos(origin.lat0 * DEG);
+    return {
+      x: (lng - origin.lng0) * METERS_PER_DEG_LAT * cos,
+      y: (lat - origin.lat0) * METERS_PER_DEG_LAT,
+      mx: (lng - origin.lng0) * METERS_PER_DEG_LAT * cos, // 别名，便于阅读
+      my: (lat - origin.lat0) * METERS_PER_DEG_LAT
+    };
+  }
+
+  function boundsMeters(data, origin) {
+    var xs = [];
+    var ys = [];
+    (data.plots || []).forEach(function (p) {
+      (p.boundary || []).forEach(function (pt) {
+        var q = project(pt[0], pt[1], origin);
+        xs.push(q.x);
+        ys.push(q.y);
+      });
+      if (p.center && num(p.center.lat) != null) {
+        var c = project(p.center.lat, p.center.lng, origin);
+        xs.push(c.x);
+        ys.push(c.y);
+      }
+    });
+    (data.devices || []).forEach(function (d) {
+      if (num(d.lat) != null) {
+        var q = project(d.lat, d.lng, origin);
+        xs.push(q.x);
+        ys.push(q.y);
+      }
+    });
+    if (!xs.length) return { minX: -50, maxX: 50, minY: -50, maxY: 50, w: 100, h: 100 };
+    var minX = Math.min.apply(null, xs);
+    var maxX = Math.max.apply(null, xs);
+    var minY = Math.min.apply(null, ys);
+    var maxY = Math.max.apply(null, ys);
+    return {
+      minX: minX,
+      maxX: maxX,
+      minY: minY,
+      maxY: maxY,
+      w: Math.max(maxX - minX, 1),
+      h: Math.max(maxY - minY, 1)
+    };
+  }
+
+  function computeFit(data, w, h, pad) {
+    var origin = makeOrigin(data);
+    if (!origin) return { origin: null, scale: 1, fitScale: 1 };
+    var b = boundsMeters(data, origin);
+    var scale = Math.min((w - pad * 2) / b.w, (h - pad * 2) / b.h);
+    if (!isFinite(scale) || scale <= 0) scale = 1;
+    return { origin: origin, bounds: b, scale: scale, fitScale: scale };
+  }
+
+  /* ---------------- 比例尺与网格 ---------------- */
+
+  var NICE = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000];
+
+  function niceMeters(target) {
+    var best = NICE[0];
+    for (var i = 0; i < NICE.length; i++) {
+      if (NICE[i] <= target) best = NICE[i];
+    }
+    return best;
+  }
+
+  function scaleText(m) {
+    return m >= 1000 ? m / 1000 + ' km' : m + ' m';
+  }
+
+  /* ---------------- 渲染（纯函数） ---------------- */
+
+  function renderToString(data, view) {
+    var w = view && view.w ? view.w : 820;
+    var h = view && view.h ? view.h : 520;
+    var pad = view && view.pad != null ? view.pad : 56;
+    var fit = computeFit(data, w, h, pad);
+    var origin = fit.origin;
+
+    var uid = (view && view.uid) || 'lm';
+
+    if (!origin) {
+      return (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 ' +
+        w + ' ' + h + '" role="img" aria-label="区域本地地图（无数据）">' +
+        '<rect width="' + w + '" height="' + h + '" fill="' + C.paper + '"/>' +
+        '<text x="' + w / 2 + '" y="' + h / 2 + '" text-anchor="middle" fill="' + C.ink3 +
+        '" font-size="13" font-family="sans-serif">当前账号下暂无可定位的地块</text></svg>'
+      );
+    }
+
+    var scale = view && num(view.scale) ? view.scale : fit.scale;
+    var panX = view && num(view.panX) ? view.panX : 0;
+    var panY = view && num(view.panY) ? view.panY : 0;
+
+    function sx(xm) {
+      return w / 2 + xm * scale + panX;
+    }
+    function sy(ym) {
+      return h / 2 - ym * scale + panY;
+    }
+
+    /* --- 背景网格：间距跟着缩放走，避免放大后网格过密 --- */
+    var gridStep = niceMeters(72 / scale);
+    var gridPx = gridStep * scale;
+    var originScreenX = sx(0);
+    var originScreenY = sy(0);
+    var gridLines = [];
+    var i;
+    var startI = Math.floor(-originScreenX / gridPx);
+    var endI = Math.ceil((w - originScreenX) / gridPx);
+    for (i = startI; i <= endI; i++) {
+      var gx = originScreenX + i * gridPx;
+      gridLines.push('<line x1="' + gx.toFixed(1) + '" y1="0" x2="' + gx.toFixed(1) + '" y2="' + h + '"/>');
+    }
+    var startJ = Math.floor(-originScreenY / gridPx);
+    var endJ = Math.ceil((h - originScreenY) / gridPx);
+    for (i = startJ; i <= endJ; i++) {
+      var gy = originScreenY + i * gridPx;
+      gridLines.push('<line x1="0" y1="' + gy.toFixed(1) + '" x2="' + w + '" y2="' + gy.toFixed(1) + '"/>');
+    }
+
+    /* --- 地块 --- */
+    var plotSvg = [];
+    var labelSvg = [];
+    (data.plots || []).forEach(function (p) {
+      var focus = view && view.focus === 'p' + p.id;
+      var pts = (p.boundary || []).map(function (pt) {
+        var q = project(pt[0], pt[1], origin);
+        return sx(q.x).toFixed(1) + ',' + sy(q.y).toFixed(1);
+      });
+
+      var centerM = null;
+      if (p.center && num(p.center.lat) != null) {
+        centerM = project(p.center.lat, p.center.lng, origin);
+      } else if (p.boundary && p.boundary.length) {
+        centerM = project(p.boundary[0][0], p.boundary[0][1], origin);
+      }
+
+      if (pts.length >= 3) {
+        plotSvg.push(
+          '<polygon class="lm-plot' + (focus ? ' is-focus' : '') + '" data-key="p' + p.id + '" ' +
+          'points="' + pts.join(' ') + '" ' +
+          'fill="' + (focus ? C.greenFillOn : C.greenFill) + '" ' +
+          'stroke="' + (focus ? C.ink : C.greenLine) + '" ' +
+          'stroke-width="' + (focus ? 2.4 : 1.6) + '" stroke-linejoin="round">' +
+          '<title>' + esc(p.name) + (p.area_m2 ? ' · ' + fmtArea(p.area_m2) : '') + '</title></polygon>'
+        );
+      } else if (centerM) {
+        // 只有中心点没有边界：画一个小菱形占位，避免"地块凭空消失"
+        var cx = sx(centerM.x);
+        var cy = sy(centerM.y);
+        plotSvg.push(
+          '<g class="lm-plot lm-plot-point" data-key="p' + p.id + '">' +
+          '<path d="M' + cx + ' ' + (cy - 7) + 'L' + (cx + 7) + ' ' + cy + 'L' + cx + ' ' + (cy + 7) +
+          'L' + (cx - 7) + ' ' + cy + 'Z" fill="none" stroke="' + C.greenLine + '" stroke-width="1.4"/>' +
+          '<title>' + esc(p.name) + '</title></g>'
+        );
+      }
+
+      if (centerM) {
+        var tx = sx(centerM.x);
+        var ty = sy(centerM.y);
+        labelSvg.push(
+          '<text class="lm-label' + (focus ? ' is-focus' : '') + '" x="' + tx.toFixed(1) + '" y="' + ty.toFixed(1) + '">' +
+          '<tspan x="' + tx.toFixed(1) + '" dy="-2">' + esc(p.name) + '</tspan>' +
+          (p.area_m2
+            ? '<tspan class="lm-label-sub" x="' + tx.toFixed(1) + '" dy="13">' + esc(fmtArea(p.area_m2)) + '</tspan>'
+            : '') +
+          '</text>'
+        );
+      }
+    });
+
+    /* --- 设备点位 --- */
+    var devSvg = [];
+    var showDevLabel = scale > fit.fitScale * 1.25;
+    (data.devices || []).forEach(function (d) {
+      if (num(d.lat) == null || num(d.lng) == null) return;
+      var q = project(d.lat, d.lng, origin);
+      var px = sx(q.x);
+      var py = sy(q.y);
+      var focus = view && view.focus === 'd' + d.id;
+      var color = d.status === 'alert' ? C.clay : d.status === 'online' ? C.green : C.ink4;
+      var ghost = d.located === false;
+
+      var parts = [];
+      parts.push('<g class="lm-dev lm-dev-' + esc(d.status || 'offline') + (focus ? ' is-focus' : '') +
+        '" data-key="d' + d.id + '">');
+      // 光晕：告警设备带一圈呼吸感的静态外圈，避免动画在低端机上掉帧
+      parts.push('<circle class="lm-halo" cx="' + px.toFixed(1) + '" cy="' + py.toFixed(1) +
+        '" r="11" fill="' + color + '" fill-opacity="' + (d.status === 'alert' ? 0.16 : 0.1) + '"/>');
+      parts.push('<circle cx="' + px.toFixed(1) + '" cy="' + py.toFixed(1) + '" r="6" fill="' + color +
+        '" fill-opacity="' + (ghost ? 0.45 : 1) + '" stroke="' + C.surface + '" stroke-width="2"' +
+        (ghost ? ' stroke-dasharray="3 2"' : '') + '/>');
+      if (d.off_boundary) {
+        // 偏离角标：设备坐标落在绑定地块之外时提示，但不阻断
+        parts.push('<circle cx="' + (px + 9).toFixed(1) + '" cy="' + (py - 9).toFixed(1) +
+          '" r="5.5" fill="' + C.surface + '" stroke="' + C.clay + '" stroke-width="1.2"/>');
+        parts.push('<text x="' + (px + 9).toFixed(1) + '" y="' + (py - 9).toFixed(1) +
+          '" text-anchor="middle" dominant-baseline="central" font-size="9" fill="' + C.clay + '">!</text>');
+      }
+      // 透明热区：小圆点不好点，给一个 16px 的命中范围
+      parts.push('<circle cx="' + px.toFixed(1) + '" cy="' + py.toFixed(1) + '" r="16" fill="transparent"/>');
+      parts.push('<title>' + esc(d.device_id) + ' · ' + esc(d.status === 'alert' ? '告警' : d.status === 'online' ? '在线' : '离线') +
+        (d.pending_alerts ? ' · ' + d.pending_alerts + ' 条待处理' : '') + '</title>');
+      if (showDevLabel) {
+        parts.push('<text class="lm-dev-label" x="' + (px + 12).toFixed(1) + '" y="' + (py + 4).toFixed(1) + '">' +
+          esc(d.device_id) + '</text>');
+      }
+      parts.push('</g>');
+      devSvg.push(parts.join(''));
+    });
+
+    /* --- 比例尺 --- */
+    var barMeters = niceMeters(96 / scale);
+    var barPx = barMeters * scale;
+    var bx = w - barPx - 24;
+    var by = h - 26;
+    var scalebar =
+      '<g class="lm-scalebar">' +
+      '<line x1="' + bx + '" y1="' + by + '" x2="' + (bx + barPx) + '" y2="' + by + '" stroke="' + C.ink2 + '" stroke-width="1"/>' +
+      '<line x1="' + bx + '" y1="' + (by - 4) + '" x2="' + bx + '" y2="' + (by + 4) + '" stroke="' + C.ink2 + '" stroke-width="1"/>' +
+      '<line x1="' + (bx + barPx) + '" y1="' + (by - 4) + '" x2="' + (bx + barPx) + '" y2="' + (by + 4) + '" stroke="' + C.ink2 + '" stroke-width="1"/>' +
+      '<text x="' + (bx + barPx / 2) + '" y="' + (by - 8) + '" text-anchor="middle" font-size="11" fill="' + C.ink3 + '">' +
+      scaleText(barMeters) + '</text></g>';
+
+    /* --- 指北针 --- */
+    var compass =
+      '<g class="lm-compass" transform="translate(' + (w - 42) + ',42)">' +
+      '<circle r="18" fill="' + C.surface + '" fill-opacity="0.86" stroke="' + C.grid + '"/>' +
+      '<path d="M0,-11 L4.5,6 L0,2.6 L-4.5,6 Z" fill="' + C.ink2 + '"/>' +
+      '<text y="-14" text-anchor="middle" font-size="10" fill="' + C.ink3 + '">N</text></g>';
+
+    /* --- 图例 --- */
+    var legend =
+      '<g class="lm-legend" transform="translate(18,' + (h - 74) + ')">' +
+      '<rect x="-6" y="-14" width="96" height="62" rx="2" fill="' + C.surface + '" fill-opacity="0.88" stroke="' + C.grid + '"/>' +
+      '<circle cx="2" cy="-2" r="4.5" fill="' + C.green + '"/><text x="14" y="2" font-size="11" fill="' + C.ink2 + '">在线</text>' +
+      '<circle cx="2" cy="16" r="4.5" fill="' + C.clay + '"/><text x="14" y="20" font-size="11" fill="' + C.ink2 + '">告警</text>' +
+      '<circle cx="2" cy="34" r="4.5" fill="' + C.ink4 + '"/><text x="14" y="38" font-size="11" fill="' + C.ink2 + '">离线 / 位置未知</text>' +
+      '</g>';
+
+    return (
+      '<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 ' + w + ' ' + h + '" ' +
+      'class="lm-svg" role="img" aria-label="区域本地地图">' +
+      '<defs><clipPath id="' + uid + '-clip"><rect width="' + w + '" height="' + h + '"/></clipPath></defs>' +
+      '<rect width="' + w + '" height="' + h + '" fill="' + C.paper + '"/>' +
+      '<g clip-path="url(#' + uid + '-clip)">' +
+      '<g class="lm-grid" stroke="' + C.grid + '" stroke-width="1">' + gridLines.join('') + '</g>' +
+      '<g class="lm-plots">' + plotSvg.join('') + '</g>' +
+      '<g class="lm-labels">' + labelSvg.join('') + '</g>' +
+      '<g class="lm-devs">' + devSvg.join('') + '</g>' +
+      '</g>' +
+      compass + scalebar + legend +
+      '</svg>'
+    );
+  }
+
+  /* ---------------- 交互挂载 ---------------- */
+
+  function mount(host, data, opts) {
+    opts = opts || {};
+    var w = function () {
+      return Math.max(host.clientWidth || 0, 240);
+    };
+    var h = function () {
+      return Math.max(host.clientHeight || 0, 200);
+    };
+
+    var view = { w: w(), h: h(), scale: null, panX: 0, panY: 0, focus: '', pad: 56, uid: 'lm' + Math.random().toString(36).slice(2, 7) };
+    var fit = computeFit(data, view.w, view.h, view.pad);
+    view.scale = fit.scale;
+
+    var minScale = fit.fitScale * 0.45;
+    var maxScale = fit.fitScale * 12;
+
+    var raf = null;
+    var dragging = false;
+    var moved = 0;
+    var lastX = 0;
+    var lastY = 0;
+
+    function draw() {
+      raf = null;
+      if (!host.isConnected) return;
+      host.innerHTML = renderToString(data, view);
+    }
+
+    function schedule() {
+      if (raf) return;
+      raf = requestAnimationFrame(draw);
+    }
+
+    function resetView() {
+      view.w = w();
+      view.h = h();
+      fit = computeFit(data, view.w, view.h, view.pad);
+      view.scale = fit.scale;
+      view.panX = 0;
+      view.panY = 0;
+      minScale = fit.fitScale * 0.45;
+      maxScale = fit.fitScale * 12;
+      schedule();
+    }
+
+    function zoomAt(px, py, factor) {
+      var before = view.scale;
+      var next = clamp(before * factor, minScale, maxScale);
+      if (next === before) return;
+      // 保持鼠标下的地理点不动：反解该点的米坐标，再按新比例反推平移
+      var mx = (px - view.w / 2 - view.panX) / before;
+      var my = -(py - view.h / 2 - view.panY) / before;
+      view.scale = next;
+      view.panX = px - view.w / 2 - mx * next;
+      view.panY = py - view.h / 2 + my * next;
+      schedule();
+    }
+
+    function onWheel(e) {
+      e.preventDefault();
+      var rect = host.getBoundingClientRect();
+      zoomAt(e.clientX - rect.left, e.clientY - rect.top, e.deltaY < 0 ? 1.16 : 1 / 1.16);
+    }
+
+    function onDown(e) {
+      if (e.button !== 0) return;
+      dragging = true;
+      moved = 0;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      host.classList.add('is-dragging');
+    }
+
+    function onMove(e) {
+      if (!dragging) return;
+      var dx = e.clientX - lastX;
+      var dy = e.clientY - lastY;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      moved += Math.abs(dx) + Math.abs(dy);
+      view.panX += dx;
+      view.panY += dy;
+      schedule();
+    }
+
+    function onUp() {
+      if (!dragging) return;
+      dragging = false;
+      host.classList.remove('is-dragging');
+    }
+
+    function onClick(e) {
+      // 拖拽后抬手不触发选中，否则平移完会莫名弹出别人的详情
+      if (moved > 4) return;
+      var el = e.target.closest ? e.target.closest('[data-key]') : null;
+      if (!el) return;
+      var key = el.getAttribute('data-key');
+      if (opts.onSelect) opts.onSelect(key);
+    }
+
+    function onDblClick() {
+      resetView();
+    }
+
+    var ro = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(function () {
+        if (!host.isConnected) return;
+        var nw = w();
+        var nh = h();
+        if (nw === view.w && nh === view.h) return;
+        view.w = nw;
+        view.h = nh;
+        fit = computeFit(data, view.w, view.h, view.pad);
+        minScale = fit.fitScale * 0.45;
+        maxScale = fit.fitScale * 12;
+        schedule();
+      });
+      ro.observe(host);
+    }
+
+    host.addEventListener('wheel', onWheel, { passive: false });
+    host.addEventListener('mousedown', onDown);
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    host.addEventListener('click', onClick);
+    host.addEventListener('dblclick', onDblClick);
+
+    draw();
+
+    return {
+      setData: function (next) {
+        data = next || { plots: [], devices: [] };
+        view.focus = '';
+        resetView();
+      },
+      setFocus: function (key) {
+        view.focus = key || '';
+        schedule();
+      },
+      focusKey: function (key) {
+        // 把指定对象移到视野中心（左侧列表点击时用）
+        var target = null;
+        if (key && key.charAt(0) === 'p') {
+          var pid = Number(key.slice(1));
+          (data.plots || []).forEach(function (p) {
+            if (p.id === pid && p.center) target = p.center;
+          });
+        } else if (key && key.charAt(0) === 'd') {
+          var did = Number(key.slice(1));
+          (data.devices || []).forEach(function (d) {
+            if (d.id === did && num(d.lat) != null) target = { lat: d.lat, lng: d.lng };
+          });
+        }
+        if (!target) return;
+        var q = project(target.lat, target.lng, fit.origin);
+        view.panX = -q.x * view.scale;
+        view.panY = q.y * view.scale;
+        view.focus = key;
+        schedule();
+      },
+      zoomIn: function () {
+        zoomAt(view.w / 2, view.h / 2, 1.25);
+      },
+      zoomOut: function () {
+        zoomAt(view.w / 2, view.h / 2, 1 / 1.25);
+      },
+      reset: resetView,
+      redraw: schedule,
+      destroy: function () {
+        host.removeEventListener('wheel', onWheel);
+        host.removeEventListener('mousedown', onDown);
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+        host.removeEventListener('click', onClick);
+        host.removeEventListener('dblclick', onDblClick);
+        if (ro) ro.disconnect();
+        host.innerHTML = '';
+      }
+    };
+  }
+
+  var api = { renderToString: renderToString, mount: mount, computeFit: computeFit, version: '1.0.0' };
+
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  root.AgriLocalMap = api;
+})(typeof window !== 'undefined' ? window : globalThis);
+
+</script>
+<script>
+(function () {
+  'use strict';
+
+  /* 演示数据：与 backend/scripts/seed.py 完全一致（虚构示范地块，2×2 相邻排布） */
+  var CENTERS = {
+    'P-A01': [28.6821, 115.8563],
+    'P-A02': [28.6821, 115.8568],
+    'P-B01': [28.6817, 115.8563],
+    'P-B02': [28.6817, 115.8568]
+  };
+  var AREAS = { 'P-A01': 1200, 'P-A02': 860, 'P-B01': 1500, 'P-B02': 640 };
+  var NAMES = { 'P-A01': '东区一号田', 'P-A02': '东区二号田', 'P-B01': '西区一号田', 'P-B02': '西区二号田' };
+
+  function rect(lat, lng, area) {
+    var side = Math.max(20, Math.sqrt(area));
+    var dlat = side / 2 / 111320;
+    var dlng = side / 2 / (111320 * Math.cos(lat * Math.PI / 180));
+    return [
+      [+(lat + dlat).toFixed(7), +(lng - dlng).toFixed(7)],
+      [+(lat + dlat).toFixed(7), +(lng + dlng).toFixed(7)],
+      [+(lat - dlat).toFixed(7), +(lng + dlng).toFixed(7)],
+      [+(lat - dlat).toFixed(7), +(lng - dlng).toFixed(7)]
+    ];
+  }
+
+  var plots = Object.keys(CENTERS).map(function (code, i) {
+    return {
+      id: i + 1,
+      code: code,
+      name: NAMES[code],
+      area_m2: AREAS[code],
+      crop_name: ['水稻', '小麦', '玉米', '水稻'][i],
+      center: { lat: CENTERS[code][0], lng: CENTERS[code][1] },
+      boundary: rect(CENTERS[code][0], CENTERS[code][1], AREAS[code])
+    };
+  });
+
+  /* DEV-004 离线且没上报过位置 → 落在地块中心，located=false 触发虚线样式 */
+  var devices = [
+    { id: 1, device_id: 'DEV-001', plot_id: 1, status: 'online', located: true, pending_alerts: 0, off_boundary: false,
+      lat: CENTERS['P-A01'][0] + 0.00012, lng: CENTERS['P-A01'][1] - 0.00010 },
+    { id: 2, device_id: 'DEV-002', plot_id: 2, status: 'alert', located: true, pending_alerts: 2, off_boundary: false,
+      lat: CENTERS['P-A02'][0] - 0.00009, lng: CENTERS['P-A02'][1] + 0.00011 },
+    { id: 3, device_id: 'DEV-003', plot_id: 3, status: 'online', located: true, pending_alerts: 0, off_boundary: true,
+      lat: CENTERS['P-B01'][0] + 0.00028, lng: CENTERS['P-B01'][1] + 0.00024 },
+    { id: 4, device_id: 'DEV-004', plot_id: 4, status: 'offline', located: false, pending_alerts: 0, off_boundary: false,
+      lat: CENTERS['P-B02'][0], lng: CENTERS['P-B02'][1] }
+  ];
+
+  var full = { plots: plots, devices: devices };
+  var filter = 'all';
+  var host = document.getElementById('local-map-host');
+  var sideList = document.getElementById('side-list');
+  var stat = document.getElementById('stat');
+  var map = null;
+
+  function currentData() {
+    if (filter === 'all') return full;
+    var keep = devices.filter(function (d) {
+      return filter === 'alert' ? d.status === 'alert' : d.status !== 'online';
+    });
+    var ids = {};
+    keep.forEach(function (d) { ids[d.plot_id] = 1; });
+    return {
+      plots: plots.filter(function (p) { return ids[p.id]; }),
+      devices: keep
+    };
+  }
+
+  function statusCn(s) {
+    return s === 'alert' ? '告警' : s === 'online' ? '在线' : '离线';
+  }
+
+  function renderSide(data) {
+    var html = '';
+    data.plots.forEach(function (p) {
+      html += '<li data-key="p' + p.id + '"><span class="dot plot"></span>' +
+        '<span class="name">' + p.name + '</span>' +
+        '<span class="meta">' + p.code + ' · ' + (p.area_m2 >= 10000
+          ? (p.area_m2 / 10000).toFixed(2) + ' 公顷' : Math.round(p.area_m2) + ' m²') + ' · ' + (p.crop_name || '—') +
+        '</span></li>';
+    });
+    data.devices.forEach(function (d) {
+      html += '<li data-key="d' + d.id + '"><span class="dot ' + d.status + '"></span>' +
+        '<span class="name mono">' + d.device_id + '</span>' +
+        '<span class="meta">' + statusCn(d.status) +
+        (d.located ? '' : ' · 位置未知') +
+        (d.pending_alerts ? ' · ' + d.pending_alerts + ' 告警' : '') +
+        (d.off_boundary ? ' · 偏离地块' : '') +
+        '</span></li>';
+    });
+    if (!data.plots.length && !data.devices.length) {
+      html = '<li style="cursor:default;color:var(--ink-4);font-size:12px">没有符合条件的对象</li>';
+    }
+    sideList.innerHTML = html;
+
+    var online = data.devices.filter(function (d) { return d.status === 'online'; }).length;
+    var alert = data.devices.filter(function (d) { return d.status === 'alert'; }).length;
+    stat.innerHTML = '地块 <b>' + data.plots.length + '</b> · 设备 <b>' + data.devices.length +
+      '</b> · 在线 <b>' + online + '</b> · 告警 <b>' + alert + '</b>';
+  }
+
+  function apply(cmd) {
+    var data = currentData();
+    if (cmd === 'setData') {
+      map.setData(data);
+      renderSide(data);
+    } else if (cmd === 'reset') {
+      map.reset();
+    } else if (cmd === 'in') {
+      map.zoomIn();
+    } else if (cmd === 'out') {
+      map.zoomOut();
+    }
+  }
+
+  map = AgriLocalMap.mount(host, currentData(), {
+    onSelect: function (key) {
+      map.setFocus(key);
+      map.focusKey(key);
+      var nodes = sideList.querySelectorAll('li');
+      for (var i = 0; i < nodes.length; i++) {
+        nodes[i].classList.toggle('on', nodes[i].getAttribute('data-key') === key);
+      }
+    }
+  });
+  renderSide(currentData());
+
+  document.getElementById('btn-zoom-in').onclick = function () { apply('in'); };
+  document.getElementById('btn-zoom-out').onclick = function () { apply('out'); };
+  document.getElementById('btn-reset').onclick = function () { apply('reset'); };
+
+  sideList.addEventListener('click', function (e) {
+    var li = e.target.closest ? e.target.closest('li[data-key]') : null;
+    if (!li) return;
+    var key = li.getAttribute('data-key');
+    map.setFocus(key);
+    map.focusKey(key);
+    var nodes = sideList.querySelectorAll('li');
+    for (var i = 0; i < nodes.length; i++) {
+      nodes[i].classList.toggle('on', nodes[i].getAttribute('data-key') === key);
+    }
+  });
+
+  var filterBtns = {
+    all: document.getElementById('btn-filter-all'),
+    alert: document.getElementById('btn-filter-alert'),
+    offline: document.getElementById('btn-filter-offline')
+  };
+  Object.keys(filterBtns).forEach(function (k) {
+    filterBtns[k].onclick = function () {
+      filter = k;
+      Object.keys(filterBtns).forEach(function (j) {
+        filterBtns[j].classList.toggle('on', j === k);
+      });
+      apply('setData');
+    };
+  });
+})();
+</script>
+</body>
+</html>

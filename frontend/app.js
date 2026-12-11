@@ -551,7 +551,6 @@ const app = createApp({
       filter: 'all',
       focus: '',
       selected: null,
-      svg: { w: 820, h: 520 },
     });
 
     // 腾讯地图实例与图层句柄放在闭包里，不进响应式系统——
@@ -560,6 +559,8 @@ const app = createApp({
     let tmapPolys = null;
     let tmapMarkers = null;
     let tmapLoading = false;
+    // 本地矢量地图实例（降级与离线场景用），同样不进响应式
+    let localMap = null;
 
     const MAP_PIN = {
       online: '#2e5b3c',
@@ -593,46 +594,56 @@ const app = createApp({
       () => ({ loading: '加载中', online: '在线地图', fallback: '平面示意图' }[geo.mode] || '')
     );
 
-    /* 把经纬度等距投影到 SVG 画布。北在上、西在左，不做墨卡托——
-       示意图只要求相对位置对，不声称比例尺（SRS FR-045）。 */
-    function projectFallback() {
-      const b = geo.bounds;
-      const W = geo.svg.w;
-      const H = geo.svg.h;
-      const PAD = 54;
-      if (!b) {
-        geo.plots.forEach((p) => {
-          p.svgPoints = '';
-          p.svgCenter = { x: W / 2, y: H / 2 };
-        });
-        geo.devices.forEach((d) => {
-          d.svgPoint = { x: W / 2, y: H / 2 };
-        });
+    /* 本地矢量地图：不联网、不依赖后端，画在同一块画布上。
+       在线底图不可用、或后端没配 Key 时由它接管（SRS FR-045）。 */
+    async function renderLocalMap() {
+      await nextTick();
+      const host = document.getElementById('local-map-host');
+      if (!host) return; // 已切回在线模式，容器不存在
+      if (!window.AgriLocalMap) {
+        host.innerHTML = '<p style="padding:24px;color:#8e8b81;font-size:13px">本地地图模块未加载（local-map.js）</p>';
         return;
       }
-      const dLat = Math.max(b.max_lat - b.min_lat, 1e-6);
-      const dLng = Math.max(b.max_lng - b.min_lng, 1e-6);
-      const sx = (W - PAD * 2) / dLng;
-      const sy = (H - PAD * 2) / dLat;
-      const px = (lng) => PAD + (lng - b.min_lng) * sx;
-      const py = (lat) => H - PAD - (lat - b.min_lat) * sy;
+      const data = { plots: filteredPlots.value, devices: filteredDevices.value };
+      if (!localMap || localMap.host !== host) {
+        if (localMap) {
+          try {
+            localMap.destroy();
+          } catch (e) {
+            /* 容器已被替换，销毁失败不影响新实例 */
+          }
+        }
+        localMap = window.AgriLocalMap.mount(host, data, { onSelect: onLocalSelect });
+        localMap.host = host;
+      } else {
+        localMap.setData(data);
+      }
+      if (geo.focus) localMap.setFocus(geo.focus);
+    }
 
-      geo.plots.forEach((p) => {
-        p.svgPoints = (p.boundary || [])
-          .map((pt) => `${px(pt[1]).toFixed(1)},${py(pt[0]).toFixed(1)}`)
-          .join(' ');
-        const c = p.center || (p.boundary && p.boundary[0] ? { lat: p.boundary[0][0], lng: p.boundary[0][1] } : null);
-        p.svgCenter = c ? { x: px(c.lng), y: py(c.lat) } : { x: W / 2, y: H / 2 };
-      });
-      geo.devices.forEach((d) => {
-        d.svgPoint = d.lat != null && d.lng != null ? { x: px(d.lng), y: py(d.lat) } : { x: W / 2, y: H / 2 };
-      });
+    /* 本地地图上的点击：只更新选中与高亮，不强行把视野挪走——
+       用户刚点的那块地就在眼前，再把它移到正中会让人失去方位感。 */
+    function onLocalSelect(key) {
+      if (!key) return;
+      const kind = key.charAt(0);
+      const id = Number(key.slice(1));
+      if (kind === 'p') {
+        const plot = geo.plots.find((p) => p.id === id);
+        if (plot) focusPlot(plot, false);
+      } else if (kind === 'd') {
+        const dev = geo.devices.find((d) => d.id === id);
+        if (dev) focusDevice(dev, false);
+      }
+    }
+
+    function syncLocalMap() {
+      if (geo.mode === 'fallback') renderLocalMap();
     }
 
     function mapFallback(reason) {
       geo.reason = reason;
       geo.mode = 'fallback';
-      projectFallback();
+      renderLocalMap();
     }
 
     /* 动态加载腾讯地图 GL SDK。Key 由 /map/overview 下发，前端源码里没有 Key
@@ -781,13 +792,12 @@ const app = createApp({
     async function loadMap() {
       const data = await api('/map/overview');
       geo.config = data.config || geo.config;
-      geo.plots = (data.plots || []).map((p) => ({ ...p, svgPoints: '', svgCenter: { x: 0, y: 0 } }));
-      geo.devices = (data.devices || []).map((d) => ({ ...d, svgPoint: { x: 0, y: 0 } }));
+      geo.plots = data.plots || [];
+      geo.devices = data.devices || [];
       geo.bounds = data.bounds || null;
       geo.stats = data.stats || geo.stats;
       geo.selected = null;
       geo.focus = '';
-      projectFallback();
       await setupMap();
     }
 
@@ -802,9 +812,10 @@ const app = createApp({
 
     function setMapFilter(key) {
       geo.filter = key;
+      syncLocalMap();
     }
 
-    function focusPlot(p) {
+    function focusPlot(p, center) {
       geo.focus = 'p' + p.id;
       geo.selected = {
         title: p.name + '（' + p.code + '）',
@@ -817,13 +828,20 @@ const app = createApp({
           ['边界', p.geo_type === 'polygon' ? (p.boundary || []).length + ' 个顶点' : '未圈定'],
         ],
       };
+      if (center === false) {
+        if (localMap) localMap.setFocus('p' + p.id);
+        return;
+      }
       if (geo.mode === 'online' && tmap && p.center) {
         tmap.setCenter(new TMap.LatLng(p.center.lat, p.center.lng));
         tmap.setZoom(17);
+      } else if (localMap) {
+        localMap.setFocus('p' + p.id);
+        localMap.focusKey('p' + p.id);
       }
     }
 
-    function focusDevice(d) {
+    function focusDevice(d, center) {
       geo.focus = 'd' + d.id;
       geo.selected = {
         title: d.device_id,
@@ -837,15 +855,23 @@ const app = createApp({
           ['边界', d.off_boundary ? '落在绑定地块之外（偏离）' : d.located ? '在地块内' : '位置未知'],
         ],
       };
+      if (center === false) {
+        if (localMap) localMap.setFocus('d' + d.id);
+        return;
+      }
       if (geo.mode === 'online' && tmap && d.lat != null && d.lng != null) {
         tmap.setCenter(new TMap.LatLng(d.lat, d.lng));
         tmap.setZoom(18);
+      } else if (localMap) {
+        localMap.setFocus('d' + d.id);
+        localMap.focusKey('d' + d.id);
       }
     }
 
     function closeMapPop() {
       geo.selected = null;
       geo.focus = '';
+      if (localMap) localMap.setFocus('');
     }
 
     async function loadAlerts() {

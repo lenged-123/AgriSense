@@ -483,20 +483,8 @@
               <div id="map-host" class="map-online" v-show="geo.mode === 'online'"></div>
 
               <div class="map-fallback" v-if="geo.mode === 'fallback'">
-                <svg :viewBox="'0 0 ' + geo.svg.w + ' ' + geo.svg.h" preserveAspectRatio="xMidYMid meet">
-                  <polygon v-for="p in filteredPlots" :key="'fp' + p.id"
-                           :points="p.svgPoints" class="fb-plot"
-                           :class="{ on: geo.focus === 'p' + p.id }"
-                           @click="focusPlot(p)"></polygon>
-                  <text v-for="p in filteredPlots" :key="'ft' + p.id"
-                        :x="p.svgCenter.x" :y="p.svgCenter.y" class="fb-label">{{ p.name }}</text>
-                  <circle v-for="d in filteredDevices" :key="'fd' + d.id"
-                          :cx="d.svgPoint.x" :cy="d.svgPoint.y" r="8"
-                          class="fb-dev"
-                          :class="[d.status, { ghost: !d.located, on: geo.focus === 'd' + d.id }]"
-                          @click="focusDevice(d)"></circle>
-                </svg>
-                <div class="fb-note">平面示意图 · 等距投影，不表示真实比例</div>
+                <div id="local-map-host" class="local-map-host"></div>
+                <div class="fb-note">本地区域地图 · 滚轮缩放 / 拖动平移 / 双击复位 · 不依赖公网</div>
               </div>
 
               <div class="map-loading" v-if="geo.mode === 'loading'">地图加载中…</div>
@@ -623,6 +611,8 @@
 </div>
 
 <script src="/static/vendor/vue.global.prod.js"></script>
+<!-- 本地矢量地图：零依赖、零网络，在线底图不可用时由它接管（FR-045） -->
+<script src="/static/local-map.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>
