@@ -28,6 +28,7 @@ _ADDITIVE_COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("plot", "geo_source", "TEXT"),
     # V1.1 设备最新位置（只覆盖写，不保留轨迹）
     ("device", "last_lat", "REAL"),
+    ("device", "location", "JSON"),
     ("device", "last_lng", "REAL"),
     ("device", "last_fix_at", "TEXT"),
     ("device", "loc_source", "TEXT"),

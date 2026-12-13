@@ -45,6 +45,11 @@ class Settings(BaseSettings):
     # Key 只在这里（服务端配置）出现，前端源码里永远没有真实 Key（S-11）。
     map_provider: str = "tencent"
     map_key: str = ""
+    tencent_map_key: str = ""
+
+    @property
+    def browser_map_key(self) -> str:
+        return self.map_key.strip() or self.tencent_map_key.strip()
     # 瓦片/SDK 连续失败的降级阈值（毫秒），SRS A-10 要求 5 秒内完成降级
     map_degrade_ms: int = 5000
     # 地块边界顶点上限（SRS FR-040）

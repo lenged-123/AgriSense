@@ -1,5 +1,5 @@
 """设备实体。"""
-from sqlalchemy import CheckConstraint, Float, ForeignKey, Integer, Text
+from sqlalchemy import JSON, CheckConstraint, Float, ForeignKey, Integer, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.timeutil import now_iso
@@ -26,6 +26,8 @@ class Device(Base):
     interval_s: Mapped[int] = mapped_column(Integer, nullable=False, default=60)
     status: Mapped[str] = mapped_column(Text, nullable=False, default="offline")
     last_seen_at: Mapped[str | None] = mapped_column(Text)
+    # 监测点和范围独立于区域地图的实时 GPS 定位。
+    location: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
     created_at: Mapped[str] = mapped_column(Text, nullable=False, default=now_iso)
 
     # ---- 最新位置（区域监控地图，FR-041）----

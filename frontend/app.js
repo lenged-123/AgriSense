@@ -41,7 +41,7 @@ async function api(path, options = {}) {
     throw new Error(body.msg || '登录已失效，请重新登录');
   }
 
-  if (body.code !== 0) throw new Error(body.msg || '请求失败');
+  if (body.code !== 0) throw new Error(body.msg || body.detail?.[0]?.msg?.replace('Value error, ', '') || '请求失败');
   return body.data;
 }
 
@@ -372,6 +372,11 @@ const app = createApp({
       mediaList.value = m.items;
     }
 
+    function locationSaved(deviceId, location) {
+      const device = devices.value.find(d => d.device_id === deviceId);
+      if (device) device.location = location;
+    }
+
     async function loadDevices() {
       const data = await api('/devices');
       const items = data.items;
@@ -558,7 +563,6 @@ const app = createApp({
     let tmap = null;
     let tmapPolys = null;
     let tmapMarkers = null;
-    let tmapLoading = false;
     // 本地矢量地图实例（降级与离线场景用），同样不进响应式
     let localMap = null;
 
@@ -644,34 +648,6 @@ const app = createApp({
       geo.reason = reason;
       geo.mode = 'fallback';
       renderLocalMap();
-    }
-
-    /* 动态加载腾讯地图 GL SDK。Key 由 /map/overview 下发，前端源码里没有 Key
-       （SRS S-11：Key 不得硬编码）。 */
-    function loadTMapScript(key, timeoutMs) {
-      return new Promise((resolve, reject) => {
-        if (window.TMap) return resolve();
-        if (tmapLoading) return reject(new Error('SDK 正在加载'));
-        tmapLoading = true;
-        const timer = setTimeout(() => {
-          tmapLoading = false;
-          reject(new Error('SDK 加载超时'));
-        }, timeoutMs);
-        const s = document.createElement('script');
-        s.src = 'https://map.qq.com/api/gljs?v=1.exp&key=' + encodeURIComponent(key);
-        s.async = true;
-        s.onload = () => {
-          clearTimeout(timer);
-          tmapLoading = false;
-          window.TMap ? resolve() : reject(new Error('SDK 未就绪'));
-        };
-        s.onerror = () => {
-          clearTimeout(timer);
-          tmapLoading = false;
-          reject(new Error('SDK 加载失败'));
-        };
-        document.head.appendChild(s);
-      });
     }
 
     function pinDataUri(color, opacity) {
@@ -764,7 +740,11 @@ const app = createApp({
     async function setupMap() {
       geo.mode = 'loading';
       geo.reason = '';
-      if (!geo.config.key) {
+      let key = geo.config.key;
+      try {
+        key = localStorage.getItem(DeviceMaps.keyName) || key;
+      } catch { /* 禁用浏览器存储时保留服务端配置 */ }
+      if (!key) {
         mapFallback('未配置地图 Key（后端 MAP_KEY 为空），已使用本地平面示意图。配置后可显示在线底图。');
         return;
       }
@@ -773,7 +753,7 @@ const app = createApp({
         return;
       }
       try {
-        await loadTMapScript(geo.config.key, geo.config.degrade_ms || 5000);
+        await DeviceMaps.loadTencent(key, geo.config.degrade_ms || 5000);
       } catch (e) {
         mapFallback('在线地图加载失败（' + e.message + '），已切换为平面示意图。');
         return;
@@ -1164,8 +1144,13 @@ const app = createApp({
         hash.value = '';
       };
 
+      window.addEventListener('hashchange', () => {
+        hash.value = location.hash;
+        if (user.value) loadRoute();
+      });
+      const restoringSession = !!TOKEN;
       await loadHealth();
-      if (TOKEN) {
+      if (restoringSession && TOKEN && !user.value) {
         try {
           user.value = await api('/auth/me');
           await loadRoute();
@@ -1175,11 +1160,6 @@ const app = createApp({
           localStorage.removeItem(TOKEN_KEY);
         }
       }
-      window.addEventListener('hashchange', () => {
-        hash.value = location.hash;
-        loadRoute();
-      });
-
       window.addEventListener('scroll', handleScroll, { passive: true });
       window.addEventListener('mousemove', handlePointerMove, { passive: true });
       // 断网立刻降级：等 SDK 超时太慢，offline 事件是免费的信号（SRS A-10）
@@ -1206,7 +1186,7 @@ const app = createApp({
       gridLines, polyline, px, py, switchMetric,
       // 方法
       go, fmt, shortTime, roleCn, statusCn, bboxStyle, imgUrl, fillAccount,
-      doLogin, logout, refresh, loadSlots, setAlertFilter, handleAlert, openGuide,
+      doLogin, logout, refresh, loadSlots, locationSaved, setAlertFilter, handleAlert, openGuide,
       loadUsers, toggleCreateForm, createUser, toggleUser, changeRole, resetPassword,
       changePassword, resetLocal,
       stateOf, stateCn, num, uptimeText, seenText, scrollPct, topbarStuck,
@@ -1214,4 +1194,6 @@ const app = createApp({
   },
 });
 
+app.component('device-map', DeviceMap);
+app.component('place-search', PlaceSearch);
 app.mount('#app');

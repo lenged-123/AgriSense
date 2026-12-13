@@ -5,6 +5,7 @@ from fastapi import APIRouter, Query
 from sqlalchemy import func
 
 from app.api.deps import CurrentUser, DbSession, ensure_plot_access
+from app.core.config import settings
 from app.core.errors import ok, raise_not_found
 from app.core.timeutil import now, now_iso, parse_iso
 from app.hardware import registry
@@ -14,6 +15,7 @@ from app.models.device import Device
 from app.models.farm import Plot
 from app.models.hardware import DeviceSlot, SlotEvent
 from app.schemas.map import DeviceLocationIn
+from app.schemas.location import DeviceLocation
 from app.services import auth_service, map_service
 
 router = APIRouter(tags=["hardware"])
@@ -88,6 +90,7 @@ def list_devices(user: CurrentUser, db: DbSession) -> dict:
                 "device_id": dev.device_id,
                 "plot_id": dev.plot_id,
                 "plot_name": plot_map[dev.plot_id].name if dev.plot_id in plot_map else None,
+                "location": dev.location,
                 "status": dev.status,
                 "fw_version": dev.fw_version,
                 "interval_s": dev.interval_s,
@@ -109,6 +112,24 @@ def _device_or_404(db, user, device_id: str) -> Device:
     if plot is not None:
         ensure_plot_access(user, plot)
     return dev
+
+
+@router.get("/map-config")
+def map_config(user: CurrentUser) -> dict:
+    return ok({"key": settings.browser_map_key})
+
+
+@router.put("/devices/{device_id}/location")
+def update_monitoring_area(
+    device_id: str, location: DeviceLocation, user: CurrentUser, db: DbSession,
+) -> dict:
+    """保存地块内设备的监测配置，不改动区域地图的定位和地块边界。"""
+    dev = _device_or_404(db, user, device_id)
+    if not dev.plot_id or db.get(Plot, dev.plot_id) is None:
+        raise_not_found("设备尚未绑定地块")
+    dev.location = location.model_dump(exclude_none=True)
+    db.commit()
+    return ok({"location": dev.location})
 
 
 def _health_out(db, dev) -> dict:

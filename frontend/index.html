@@ -4,7 +4,9 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>AgriSense 农情感知平台</title>
+<link rel="stylesheet" href="/static/vendor/leaflet.css" />
 <link rel="stylesheet" href="/static/style.css" />
+<link rel="stylesheet" href="/static/device-map.css" />
 </head>
 <body>
 <div id="app" v-cloak>
@@ -252,6 +254,7 @@
 
       <!-- ---------- 设备与模块 ---------- -->
       <section v-else-if="page === 'devices'">
+        <device-map v-if="devices.length" :devices="devices" @saved="locationSaved"></device-map>
         <div class="panel board-panel">
           <h3>
             开发板状态
@@ -610,7 +613,127 @@
   </div>
 </div>
 
+<template id="device-map-template">
+  <section class="panel geo">
+    <header>
+      <h3>设备位置与监测范围</h3>
+      <span>{{ notice || provider }}</span>
+      <button title="地图设置" aria-label="地图设置" @click="settingsOpen = !settingsOpen">
+        <img src="/static/vendor/settings-2.svg" alt="">地图设置
+      </button>
+    </header>
+    <form v-if="settingsOpen" @submit.prevent="applyKey()" class="geo-config">
+      <label>腾讯地图 · JavaScript API GL
+        <span v-if="keySaved"> · 本机已保存</span>
+        <input v-model.trim="browserKey" autocomplete="off" :placeholder="keySaved ? '输入新 Key 替换已保存的配置' : '输入浏览器 Key'">
+      </label>
+      <button :disabled="!browserKey.trim() || saving"><img src="/static/vendor/save.svg" alt="">保存并刷新</button>
+      <button type="button" v-if="keySaved" :disabled="saving" @click="applyKey(true)" title="清除本机 Key 并恢复服务端配置">
+        <img src="/static/vendor/trash-2.svg" alt="">清除本机 Key
+      </button>
+      <button type="button" v-if="provider === '腾讯地图'" @click="useGrid">切换到坐标网格</button>
+      <span v-if="keyError" role="alert" class="geo-error">{{ keyError }}</span>
+    </form>
+    <place-search :key="selected" :devices="devices" :online="searchReady" :disabled="saving"
+                  @locate="locatePlace" @configure="settingsOpen = true"></place-search>
+    <div class="geo-layout">
+      <div class="geo-stage">
+        <div class="geo-map" ref="el" aria-label="设备位置地图"></div>
+        <div v-if="provider === '坐标网格'" class="geo-zoom">
+          <button title="放大" aria-label="放大" @click="zoom(1)"><img src="/static/vendor/plus.svg" alt=""></button>
+          <button title="缩小" aria-label="缩小" @click="zoom(-1)"><img src="/static/vendor/minus.svg" alt=""></button>
+        </div>
+        <div class="geo-mode">{{ drawing ? '绘制边界' : '设备选点' }} · {{ provider }}</div>
+      </div>
+      <fieldset :disabled="saving">
+        <label>监测设备
+          <select :value="selected" @change="select">
+            <option v-for="d in devices" :value="d.device_id" :key="d.device_id">{{ d.device_id }} · {{ d.plot_name }}</option>
+          </select>
+        </label>
+        <div class="geo-coords">
+          <label>经度<input type="number" step="any" min="-180" max="180" v-model.number="lng" @keyup.enter="point && focus()"></label>
+          <label>纬度<input type="number" step="any" min="-85" max="85" v-model.number="lat" @keyup.enter="point && focus()"></label>
+          <button title="定位到设备及监测范围" aria-label="定位到设备" @click="focus" :disabled="!point">
+            <img src="/static/vendor/locate-fixed.svg" alt="">
+          </button>
+        </div>
+        <div class="geo-caption">监测范围 <span>GCJ-02</span></div>
+        <div class="geo-group">
+          <button v-for="m in [['point','map-pin','仅位置'],['circle','circle','圆形'],['polygon','pentagon','多边形']]"
+            :key="m[0]" :aria-pressed="mode === m[0]" @click="changeMode(m[0])">
+            <img :src="'/static/vendor/' + m[1] + '.svg'" alt="">{{ m[2] }}
+          </button>
+        </div>
+        <label v-if="mode === 'circle'">半径（米）
+          <input v-model.number="radius" type="number" min="1" max="100000" step="any" @change="validRadius && focus()">
+        </label>
+        <div v-if="mode === 'polygon'" class="geo-row">
+          <button :aria-pressed="drawing" @click="drawing = !drawing" :disabled="!point">
+            <img :src="'/static/vendor/' + (drawing ? 'check' : 'pentagon') + '.svg'" alt="">
+            {{ drawing ? '完成绘制' : '绘制边界' }}
+          </button>
+          <span>{{ vertices.length }} 个点</span>
+          <button @click="vertices.pop()" title="撤销上一点" aria-label="撤销上一点" :disabled="!vertices.length"><img src="/static/vendor/undo-2.svg" alt=""></button>
+          <button @click="vertices = []" title="清空边界" aria-label="清空边界" :disabled="!vertices.length"><img src="/static/vendor/trash-2.svg" alt=""></button>
+        </div>
+        <div class="geo-info" aria-live="polite">
+          <span v-if="error" class="geo-error">{{ error }}</span>
+          <span v-else-if="!point">待选定设备位置</span>
+          <span v-else-if="mode === 'circle' && !validRadius">半径范围 1 至 100,000 米</span>
+          <span v-else-if="mode === 'polygon' && !valid">边界至少需要 3 个点</span>
+          <span v-else-if="area">约 {{ area }}</span>
+        </div>
+        <footer>
+          <span>{{ saving ? '保存中…' : dirty ? '未保存' : point ? '已保存' : '未定位' }}</span>
+          <button title="还原上次保存" aria-label="还原上次保存" :disabled="!dirty" @click="restore"><img src="/static/vendor/rotate-ccw.svg" alt=""></button>
+          <button class="geo-save" @click="save" :disabled="!valid || !dirty"><img src="/static/vendor/save.svg" alt="">保存位置与范围</button>
+        </footer>
+      </fieldset>
+    </div>
+  </section>
+</template>
+<template id="place-search-template">
+  <form class="place-search" role="search" @submit.prevent="submit" @keydown.esc="close"
+        @focusout="blur">
+    <div class="place-input">
+      <input v-model="query" aria-label="搜索地点" autocomplete="off" maxlength="100"
+             placeholder="搜索地点、地址、地块或经纬度" :disabled="disabled"
+             @keydown.down.prevent="step(1)" @keydown.up.prevent="step(-1)"
+             @focus="reopen" role="combobox" aria-autocomplete="list" aria-controls="place-options"
+             :aria-expanded="open" :aria-activedescendant="active >= 0 ? 'place-' + active : null">
+      <button type="button" v-if="query" title="清空搜索" aria-label="清空搜索" @click="clear">
+        <img src="/static/vendor/x.svg" alt="">
+      </button>
+    </div>
+    <button class="place-submit" :disabled="disabled || !query.trim()">
+      <img src="/static/vendor/search.svg" alt="">搜索
+    </button>
+    <div class="place-list" v-show="open">
+      <div role="listbox" id="place-options" aria-label="地点搜索结果">
+        <button v-for="(item,i) in results" :key="i" :id="'place-' + i"
+                type="button" role="option" :aria-selected="i === active"
+                @mousedown.prevent @click="choose(item)">
+          <img src="/static/vendor/map-pin.svg" alt="">
+          <span><strong>{{ item.title }}</strong><small>{{ item.address }}</small></span>
+        </button>
+      </div>
+      <div v-if="status" class="place-status" role="status">
+        {{ status }}
+        <a v-if="domainDenied" href="https://lbs.qq.com/dev/console/application/mine"
+           target="_blank" rel="noopener noreferrer">腾讯位置服务控制台</a>
+        <button type="button" v-else-if="!busy && (!online || failed)" @click="close(); $emit('configure')">
+          <img src="/static/vendor/settings-2.svg" alt="">地图设置
+        </button>
+      </div>
+    </div>
+  </form>
+</template>
 <script src="/static/vendor/vue.global.prod.js"></script>
+<script src="/static/vendor/leaflet.js"></script>
+<script src="/static/map-layers.js"></script>
+<script src="/static/place-search.js"></script>
+<script src="/static/device-map.js"></script>
 <!-- 本地矢量地图：零依赖、零网络，在线底图不可用时由它接管（FR-045） -->
 <script src="/static/local-map.js"></script>
 <script src="/static/app.js"></script>

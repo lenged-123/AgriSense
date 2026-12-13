@@ -272,6 +272,7 @@ def put_boundary(
     center = (payload.center.lat, payload.center.lng) if payload.center else None
     points = [[p.lat, p.lng] for p in payload.boundary]
     map_service.save_boundary(db, plot, points, center)
+    vertex_count = len(map_service.parse_boundary(plot.boundary_json))
 
     db.add(
         AuditLog(
@@ -279,7 +280,7 @@ def put_boundary(
             action="plot.boundary.update",
             target=f"plot:{plot.id}",
             detail=json.dumps(
-                {"plot_code": plot.code, "vertex_count": len(points)}, ensure_ascii=False
+                {"plot_code": plot.code, "vertex_count": vertex_count}, ensure_ascii=False
             ),
             result="ok",
             created_at=now_iso(),
@@ -292,7 +293,7 @@ def put_boundary(
             "plot_id": plot.id,
             "geo_type": plot.geo_type,
             "center": {"lat": plot.center_lat, "lng": plot.center_lng},
-            "vertex_count": len(points),
+            "vertex_count": vertex_count,
             "geo_updated_at": plot.geo_updated_at,
         }
     )

@@ -385,7 +385,7 @@ def overview(db: Session, user: User) -> dict:
     return {
         "config": {
             "provider": settings.map_provider,
-            "key": settings.map_key,
+            "key": settings.browser_map_key,
             "degrade_ms": settings.map_degrade_ms,
         },
         "plots": [_plot_out(p) for p in plots],
